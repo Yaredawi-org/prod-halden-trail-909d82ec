@@ -2,7 +2,7 @@
   "product_id": "prod-halden-trail-909d82ec",
   "version": "v1",
   "language": "python",
-  "rationale": "Single-file stdlib-only Python 3.10 entrypoint implementing deterministic overdue loan detection and hardware request approval gating per ProductMold spec. Uses virtual time, atomic state persistence, structured-first routing, and strict JSON-RPC wire protocol.",
+  "rationale": "Single-file stdlib-only Python 3.10 entrypoint implementing deterministic policy engine for Halden Trail: daily equipment loan overdue checks (RULE-001) and hardware request approval gating over $300 (RULE-002). Uses virtual time, atomic state persistence, idempotent world calls, and strict stdio JSON-RPC protocol.",
   "build_command": [
     "/usr/bin/python3",
     "-m",

@@ -16,7 +16,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Python caches, venvs, build artifacts
+# Python caches / venvs / build artifacts
 __pycache__/
 *.py[cod]
 .venv/

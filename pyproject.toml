@@ -1,7 +1,7 @@
 [project]
-name = "halden-trail-equipment-loan"
+name = "halden-trail-policy"
 version = "1.0.0"
-description = "Automates daily equipment loan overdue checks and enforces hardware request approvals over $300 in #it-ops."
+description = "Policy engine for Halden Trail: overdue loan checks and hardware approval gating."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
