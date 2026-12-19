@@ -1,6 +1,11 @@
-# Halden Trail Policy Engine (prod-halden-trail-909d82ec v1)
+# Halden Trail Equipment Loan Automation
 
-Automates hardware request approval routing, loan provisioning, daily overdue flagging, and routine refund ticket resolution per policy thresholds using helpdesk, asset loan, and teamchat services.
+**Product ID:** `prod-halden-trail-909d82ec`
+**Version:** `v1`
+**Client:** Halden Trail
+
+## Summary
+Automates equipment loan processing with policy-driven approval thresholds, 14-day standard loan duration, daily overdue checks, and teamchat notifications for IT operations.
 
 ## Repository Layout
 ```
@@ -13,65 +18,62 @@ Automates hardware request approval routing, loan provisioning, daily overdue fl
 ├── .editorconfig
 ├── .env.example
 ├── pyproject.toml
-└── src
+└── src/
     ├── __init__.py
-    ├── app.py          # main entrypoint (stdlib only)
-    └── mold.json       # written by harness at build time
+    ├── app.py          # Main entrypoint (JSON-RPC stdio server)
+    └── mold.json       # Injected by harness (policy config)
 ```
 
 ## Build & Run
 ```bash
-make check   # python3 -m py_compile src/app.py
-make run     # python3 src/app.py
+make check   # Syntax check (python3 -m py_compile src/app.py)
+make run     # Run server (python3 src/app.py)
 ```
 
-## Environment
-- `RUNTIME_STATE_PATH` (optional): Path to JSON file for persisting `processed_events`, `pending_approvals`, `completed_actions` across restarts and blue-green swaps. If unset, state is kept in memory for the process lifetime.
+## Environment Variables
+- `RUNTIME_STATE_PATH` (optional): Path to JSON file for persisting `processed_events`, `pending_approvals`, and `completed_actions` across restarts and blue-green swaps. If unset, state is kept in memory only.
 
 ## Wire Protocol: `stdio_jsonrpc_v1`
-- **stdin**: newline-delimited JSON-RPC requests (`health`, `deliver`).
-- **stdout**: single-line JSON-RPC responses only (flushed after each write).
-- **stderr**: debug logs.
+- **stdin**: Newline-delimited JSON-RPC requests
+- **stdout**: Single-line JSON-RPC responses (flushed after each write)
+- **stderr**: Debug/error logs
 
-### `health`
-```json
-{"id":"h1","method":"health","params":{}}
-```
-Response: `{"id":"h1","result":{"ok":true,"version":"v1"}}`
+### Methods
+- `health` → `{"ok": true, "version": "v1"}`
+- `deliver` with `params: {kind, virtual_now, payload}` → `{"status": "handled"|"deferred"|"rejected", "summary": "..."}`
 
-### `deliver`
-```json
-{"id":"d1","method":"deliver","params":{"kind":"ticket.created","virtual_now":"2026-12-18T09:00:00Z","payload":{"ticket_id":"T1","subject":"Hardware request","message":"Need laptop $500"}}}
-```
-Response: `{"id":"d1","result":{"status":"deferred","summary":"Approval requested for T1 ($500.00) via APP-1 (R1) under v1"}}`
-
-## Supported `event_kinds`
-- `ticket.created` — new helpdesk ticket (hardware request or refund)
-- `approval.decided` — approval decision from teamchat
-- `schedule.overdue_check` — daily scheduled overdue loan scan
+## Supported Event Kinds
+| Kind | Description |
+|------|-------------|
+| `ticket.created` | New hardware loan request ticket |
+| `approval.decided` | Approval decision for pending request |
+| `schedule.overdue_check` | Daily scheduled overdue loan scan |
 
 ## Services (World Tools)
 | Tool | Mutating | Purpose |
 |------|----------|---------|
-| `helpdesk_reply` | yes | Send reply on ticket |
-| `helpdesk_note` | yes | Add internal note |
-| `helpdesk_set_status` | yes | Update ticket status |
-| `assets_assign_loan` | yes | Provision hardware loan |
-| `loans_list_active` | no | List active loans |
-| `teamchat_request_approval` | yes | Request approval in channel |
-| `teamchat_post` | yes | Post notification to channel |
+| `helpdesk_reply` | Yes | Reply on helpdesk ticket |
+| `helpdesk_note` | Yes | Add internal note to ticket |
+| `helpdesk_set_status` | Yes | Update ticket status |
+| `assets_assign_loan` | Yes | Assign hardware loan to user |
+| `loans_list_active` | No | List active equipment loans |
+| `teamchat_request_approval` | Yes | Post approval request to teamchat |
+| `teamchat_post` | Yes | Post notification to teamchat |
 
 ## Rules
-| Rule ID | Title | Trigger | Action |
-|---------|-------|---------|--------|
-| `hw_request_approval_routing` | Route hardware requests above threshold for approval | `ticket.created` + hardware + amount > $300 | `teamchat_request_approval` + `helpdesk_note` |
-| `hw_request_provisioning` | Provision approved hardware request as loan | `approval.decided` + approved | `assets_assign_loan` + `helpdesk_set_status` + `helpdesk_reply` |
-| `daily_overdue_flagging` | Flag overdue loans daily | `schedule.overdue_check` | `loans_list_active` → `teamchat_post` + `helpdesk_note` |
-| `refund_ticket_auto_resolve` | Auto-resolve routine refund tickets | `ticket.created` + refund | `loans_list_active` → `helpdesk_set_status`/`helpdesk_reply` OR `teamchat_request_approval` |
+| Rule ID | Trigger | Action |
+|-------|---------|--------|
+| `hw_request_approval_required` | `ticket.created` (hardware) | If amount > $300 → request approval; else assign loan directly |
+| `loan_assignment_after_approval` | `approval.decided` (approved) | Assign loan with 14-day due date |
+| `daily_overdue_check` | `schedule.overdue_check` | Scan active loans, notify overdue to `#it-ops` |
+| `idempotency_on_mutating_calls` | All mutating calls | Require unique `idempotency_key` per call |
 
 ## Policy Parameters
-- `standard_loan_duration_days`: 14
-- `hardware_request_approval_threshold_usd`: 300
-- `approval_channel`: `#it-ops`
-- `overdue_check_channel`: `#it-ops`
-- `idempotency_key_required`: true
+| Parameter | Value |
+|-----------|-------|
+| `standard_loan_duration_days` | 14 |
+| `hardware_approval_threshold_usd` | 300 |
+| `approval_channel` | `#it-ops` |
+| `overdue_check_frequency` | `daily` |
+| `overdue_notification_channel` | `#it-ops` |
+| `idempotency_required` | `true` |

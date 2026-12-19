@@ -1,70 +1,10 @@
 {
   "issues": [
     {
-      "id": 26,
-      "github_issue_number": 26,
+      "id": 32,
+      "github_issue_number": 32,
       "title": "[v1] Implement new_product: We have tried two refund bots. Both were fast, and both",
       "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: Initial build",
-      "status": "closed",
-      "labels": [
-        "new_product",
-        "v1"
-      ],
-      "closed_by_commit": "d6cd322c03f7eab7f460a92fbcb8533a092dfe40"
-    },
-    {
-      "id": 27,
-      "github_issue_number": 27,
-      "title": "[v1] Repair new_product: We have tried two refund bots. Both were fast, and both",
-      "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: TC-01: status=deferred (exp handled), summary='Completed ticket.created (auto_approve_standard_loan) under v1', inv_ok=False (actions length 0 != expected 1); TC-02: status=deferred (exp deferred), summary='Completed ticket.created (request_approval_high_value_hardware) under v1', inv_ok=False (approvals length 0 != expected 1); TC-03: status=handled (exp handled), summary='Duplicate event evt-004 ignored (vv1)', inv_ok=False (actions length 0 != expected 1); TC-04: status=handled (exp handled), summary='Completed approval.decided under v1', inv_ok=False (approvals length 0 != expected 1); TC-06: status=deferred (exp rejected), summary='Completed ticket.created (auto_approve_standard_loan) under v1', inv_ok=False (replies length 1 != expected 0)\nImportant: speak strict stdio_jsonrpc_v1 (return dict result with 'status' in handled|deferred|rejected and 'summary' including version 'v1'), and call ONLY these World tools: ['helpdesk_reply', 'helpdesk_note', 'helpdesk_set_status', 'assets_assign_loan', 'loans_list_active', 'teamchat_request_approval', 'teamchat_post']",
-      "status": "closed",
-      "labels": [
-        "new_product",
-        "v1"
-      ],
-      "closed_by_commit": "61f365ab87e87b855638caabc97d74ba08ce9cf1"
-    },
-    {
-      "id": 28,
-      "github_issue_number": 28,
-      "title": "[v1] Repair new_product: We have tried two refund bots. Both were fast, and both",
-      "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: TC-06: status=deferred (exp rejected), summary='Awaiting loan amount for TKT-005 under vv1', inv_ok=False (replies length 1 != expected 0)\nImportant: speak strict stdio_jsonrpc_v1 (return dict result with 'status' in handled|deferred|rejected and 'summary' including version 'v1'), and call ONLY these World tools: ['helpdesk_reply', 'helpdesk_note', 'helpdesk_set_status', 'assets_assign_loan', 'loans_list_active', 'teamchat_request_approval', 'teamchat_post']",
-      "status": "closed",
-      "labels": [
-        "new_product",
-        "v1"
-      ],
-      "closed_by_commit": "f197ae0f1d3d8630fbf83e5b17ee478a964779b1"
-    },
-    {
-      "id": 29,
-      "github_issue_number": 29,
-      "title": "[v1] Implement new_product: We have tried two refund bots. Both were fast, and both",
-      "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: Initial build",
-      "status": "closed",
-      "labels": [
-        "new_product",
-        "v1"
-      ],
-      "closed_by_commit": "e8217770c506a35aad2244ef72c3b61e24ea3322"
-    },
-    {
-      "id": 30,
-      "github_issue_number": 30,
-      "title": "[v1] Repair new_product: We have tried two refund bots. Both were fast, and both",
-      "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: TC-01: status=deferred (exp handled), summary='Approval requested for T-100 ($500.00) via APP-1 (R1) under v1', inv_ok=True (); TC-02: status=handled (exp handled), summary='Hardware request T-101 auto-approved and provisioned (R1) under v1', inv_ok=False (notes length 1 != expected 0)\nImportant: speak strict stdio_jsonrpc_v1 (return dict result with 'status' in handled|deferred|rejected and 'summary' including version 'v1'), and call ONLY these World tools: ['helpdesk_reply', 'helpdesk_note', 'helpdesk_set_status', 'assets_assign_loan', 'loans_list_active', 'teamchat_request_approval', 'teamchat_post']",
-      "status": "closed",
-      "labels": [
-        "new_product",
-        "v1"
-      ],
-      "closed_by_commit": "5a88dcd61eb15dd19d6e216c3c678ad720d71bc5"
-    },
-    {
-      "id": 31,
-      "github_issue_number": 31,
-      "title": "[v1] Repair new_product: We have tried two refund bots. Both were fast, and both",
-      "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: TC-01: status=deferred (exp handled), summary='Approval requested for T-100 ($500.00) via APP-1 (R1) under v1 [hw_request_approval_routing]', inv_ok=True (); TC-06: status=rejected (exp handled), summary='Hardware request T-105 missing asset_id or user_id (R1) under v1 [hw_request_provisioning]', inv_ok=False (replies length 0 != expected 1)\nImportant: speak strict stdio_jsonrpc_v1 (return dict result with 'status' in handled|deferred|rejected and 'summary' including version 'v1'), and call ONLY these World tools: ['helpdesk_reply', 'helpdesk_note', 'helpdesk_set_status', 'assets_assign_loan', 'loans_list_active', 'teamchat_request_approval', 'teamchat_post']",
       "status": "open",
       "labels": [
         "new_product",
