@@ -1,4 +1,3 @@
-# Changelog
-
 ## v1
-- Initial implementation matching mock_world_server.py specification
+
+- Initial implementation compiled from 2 discovery Q&As.

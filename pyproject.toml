@@ -1,7 +1,11 @@
 [project]
-name = "prod-halden-trail-909d82ec"
+name = "halden-trail-automation"
 version = "1.0.0"
-description = "IT Ops policy engine for hardware purchases and equipment loans"
+description = "Equipment loan overdue detection and hardware request approval automation for Halden Trail"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"

@@ -6,311 +6,262 @@ import hashlib
 import datetime
 from pathlib import Path
 
-def log_debug(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
+def eprint(*args, **kwargs):
+    print(*args, file=sys.stderr, **kwargs)
 
-def parse_date(s: str) -> datetime.date | None:
-    if not s:
+def load_mold():
+    script_dir = Path(__file__).parent
+    mold_path = script_dir / "mold.json"
+    with mold_path.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+def load_state(state_path):
+    if state_path and os.path.exists(state_path):
+        try:
+            with open(state_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            eprint(f"[state] failed to load {state_path}: {e}")
+    return {"processed_events": [], "pending_approvals": {}, "completed_actions": {}}
+
+def save_state(state_path, state):
+    if not state_path:
+        return
+    tmp = state_path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, separators=(',', ':'))
+        os.replace(tmp, state_path)
+    except Exception as e:
+        eprint(f"[state] failed to save {state_path}: {e}")
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
+def parse_date(val):
+    if not val:
         return None
-    s = s.strip()
+    s = str(val).strip()
     try:
         if 'T' in s:
             dt = datetime.datetime.fromisoformat(s.replace('Z', '+00:00'))
             return dt.date()
-        return datetime.date.fromisoformat(s)
+        else:
+            return datetime.date.fromisoformat(s)
     except Exception as e:
-        log_debug(f"date parse error: {e} for '{s}'")
+        eprint(f"[date] parse error for '{val}': {e}")
         return None
 
-def extract_amount(text: str) -> float | None:
+def days_between(start_date, end_date):
+    if not start_date or not end_date:
+        return None
+    return (end_date - start_date).days
+
+def extract_amount(text):
     if not text:
         return None
     m = re.search(r'\$\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', text)
     if m:
         try:
-            return float(m.group(1).replace(',', ''))
-        except ValueError:
+            return round(float(m.group(1).replace(',', '')), 2)
+        except Exception:
             return None
     return None
 
-def make_idempotency_key(tool_name: str, *parts: str) -> str:
-    data = tool_name + '|' + '|'.join(parts)
-    return hashlib.sha256(data.encode()).hexdigest()[:32]
+def get_body_text(payload):
+    for key in ("message", "description", "body", "text"):
+        val = payload.get(key)
+        if val:
+            return str(val)
+    return ""
 
-def load_mold() -> dict:
-    script_dir = Path(__file__).parent
-    mold_path = script_dir / 'mold.json'
-    with mold_path.open('r', encoding='utf-8') as f:
-        return json.load(f)
+def make_idempotency_key(tool_name, *parts):
+    base = tool_name + "|" + "|".join(str(p) for p in parts)
+    return hashlib.sha256(base.encode()).hexdigest()[:32]
 
-def load_state(state_path: str | None) -> dict:
-    if state_path and os.path.exists(state_path):
-        try:
-            with open(state_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            log_debug(f"state load error: {e}")
-    return {"processed_events": [], "pending_approvals": {}, "completed_actions": [], "monotonic_counter": 0}
-
-def save_state(state: dict, state_path: str | None) -> None:
-    if not state_path:
-        return
-    tmp = state_path + '.tmp'
-    try:
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(state, f, separators=(',', ':'))
-        os.replace(tmp, state_path)
-    except Exception as e:
-        log_debug(f"state save error: {e}")
-        try:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        except Exception:
-            pass
-
-def world_call(tool_name: str, arguments: dict, idempotency_key: str | None) -> dict | None:
-    cid = make_idempotency_key('call', tool_name, str(arguments))
+def world_call(tool_name, arguments, idempotency_key):
+    cid = f"wc-{tool_name}-{make_idempotency_key(tool_name, *arguments.values())}"
     req = {"id": cid, "method": "world.call", "params": {"tool_name": tool_name, "arguments": arguments, "idempotency_key": idempotency_key}}
-    print(json.dumps(req, separators=(',', ':')), flush=True)
+    sys.stdout.write(json.dumps(req, separators=(',', ':')) + "\n")
+    sys.stdout.flush()
     line = sys.stdin.readline()
     if not line:
-        return None
+        return {"error": "EOF"}
     try:
         resp = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-    if 'error' in resp:
-        log_debug(f"world.call error {tool_name}: {resp['error']}")
-        return None
-    return resp.get('result')
+    except Exception:
+        return {"error": "invalid json"}
+    if "error" in resp:
+        return {"error": resp["error"]}
+    return resp.get("result", {})
 
-def send_reply(ticket_id: str, message: str, signature: str) -> None:
-    full = f"{message}\n\n---\n{signature}"
-    key = make_idempotency_key('helpdesk_reply', ticket_id, full[:50])
-    world_call('helpdesk_reply', {'ticket_id': ticket_id, 'message': full}, key)
+def handle_overdue_check(mold, state, virtual_now):
+    policy = mold.get("policy_params", {})
+    loan_days = int(policy.get("equipment_loan_period_days", 14))
+    channel = policy.get("overdue_check_channel", "#it-ops")
+    vnow_date = parse_date(virtual_now)
+    if not vnow_date:
+        return {"status": "rejected", "summary": f"Invalid virtual_now: {virtual_now}"}
+    res = world_call("loans_list_active", {}, None)
+    if "error" in res:
+        return {"status": "rejected", "summary": f"loans_list_active failed: {res['error']}"}
+    loans = []
+    if isinstance(res, dict):
+        for key in ("loans", "records", "items"):
+            val = res.get(key)
+            if isinstance(val, list):
+                loans = val
+                break
+            elif isinstance(val, dict):
+                loans = list(val.values())
+                break
+    overdue = []
+    for loan in loans:
+        start = parse_date(loan.get("loan_start_date") or loan.get("start_date") or loan.get("started_at"))
+        if not start:
+            continue
+        if days_between(start, vnow_date) > loan_days:
+            overdue.append(loan)
+    if overdue:
+        lines = [f"Overdue equipment loans detected ({len(overdue)}):"]
+        for ln in overdue:
+            asset = ln.get("asset_id", "?")
+            user = ln.get("user_id", "?")
+            start = ln.get("loan_start_date", "?")
+            lines.append(f"  - Asset {asset} to User {user} since {start}")
+        msg = "\n".join(lines)
+        ikey = make_idempotency_key("teamchat_post", channel, virtual_now)
+        world_call("teamchat_post", {"channel": channel, "message": msg}, ikey)
+    return {"status": "handled", "summary": f"Overdue check completed ({len(overdue)} overdue) (RULE_OVERDUE_CHECK_DAILY) under {mold.get('version','v1')}"}
 
-def send_note(ticket_id: str, note: str) -> None:
-    key = make_idempotency_key('helpdesk_note', ticket_id, note[:50])
-    world_call('helpdesk_note', {'ticket_id': ticket_id, 'note': note}, key)
-
-def set_status(ticket_id: str, status: str) -> None:
-    key = make_idempotency_key('helpdesk_set_status', ticket_id, status)
-    world_call('helpdesk_set_status', {'ticket_id': ticket_id, 'status': status}, key)
-
-def request_approval(channel: str, ticket_id: str, amount: float, summary: str) -> str | None:
-    key = make_idempotency_key('teamchat_request_approval', channel, ticket_id, str(amount))
-    res = world_call('teamchat_request_approval', {'channel': channel, 'ticket_id': ticket_id, 'amount': amount, 'summary': summary}, key)
-    if res and isinstance(res, dict):
-        return res.get('approval_id')
-    return None
-
-def post_alert(channel: str, message: str) -> None:
-    key = make_idempotency_key('teamchat_post', channel, message[:50])
-    world_call('teamchat_post', {'channel': channel, 'message': message}, key)
-
-def list_active_loans() -> list[dict]:
-    res = world_call('loans_list_active', {}, None)
-    if not res or not isinstance(res, dict):
-        return []
-    for key in ('loans', 'records', 'items'):
-        val = res.get(key)
-        if isinstance(val, list):
-            return val
-        if isinstance(val, dict):
-            return list(val.values())
-    return []
-
-def assign_loan(ticket_id: str, asset_id: str, user_id: str, checkout_date: str, due_date: str) -> None:
-    key = make_idempotency_key('assets_assign_loan', ticket_id, asset_id, user_id, checkout_date, due_date)
-    world_call('assets_assign_loan', {'ticket_id': ticket_id, 'asset_id': asset_id, 'user_id': user_id, 'checkout_date': checkout_date, 'due_date': due_date}, key)
-
-def handle_ticket_created(payload: dict, virtual_now: str, mold: dict, state: dict) -> tuple[str, str]:
-    ticket_id = payload.get('ticket_id') or payload.get('id') or ''
-    subject = payload.get('subject') or ''
-    body = payload.get('message') or payload.get('description') or payload.get('body') or payload.get('text') or ''
-    combined = f"{subject} {body}".strip()
+def handle_hardware_request(mold, state, virtual_now, payload, event_id):
+    policy = mold.get("policy_params", {})
+    threshold = float(policy.get("hardware_request_approval_threshold_usd", 300))
+    channel = policy.get("hardware_request_approval_channel", "#it-ops")
     amount = None
-    for field in ('amount', 'amount_usd'):
-        val = payload.get(field)
+    for key in ("amount", "amount_usd", "cost", "price"):
+        val = payload.get(key)
         if val is not None:
             try:
-                amount = float(val)
+                amount = round(float(val), 2)
                 break
-            except (ValueError, TypeError):
+            except Exception:
                 pass
     if amount is None:
-        amount = extract_amount(combined)
-    approval_limit = mold.get('policy_params', {}).get('approval_limit_usd', 300.0)
-    approval_channel = mold.get('policy_params', {}).get('approval_channel', '#it-ops')
-    signature = mold.get('policy_params', {}).get('reply_signature', 'IT Ops Support')
-    window_days = mold.get('policy_params', {}).get('window_days', 14)
-    
-    # Structured non-threshold: equipment loan request
-    is_loan = any(kw in combined.lower() for kw in ('loan', 'borrow', 'checkout', 'equipment loan'))
-    if is_loan and amount is None:
-        asset_id = payload.get('asset_id')
-        user_id = payload.get('user_id') or payload.get('requester_id')
-        if asset_id and user_id:
-            checkout = parse_date(virtual_now)
-            if checkout:
-                due = checkout + datetime.timedelta(days=window_days)
-                assign_loan(ticket_id, asset_id, user_id, checkout.isoformat(), due.isoformat())
-                send_reply(ticket_id, f"Equipment loan assigned: asset {asset_id} to {user_id}. Due {due.isoformat()}.", signature)
-                set_status(ticket_id, 'solved')
-                return 'handled', f'Equipment loan assigned (R2) under {mold.get("version", "v1")}'
-        send_reply(ticket_id, 'Loan request received but missing asset_id or user_id. Please provide both.', signature)
-        return 'handled', f'Loan request missing fields (R2) under {mold.get("version", "v1")}'
-    
-    # Hardware purchase threshold
-    if amount is not None and amount > approval_limit:
-        summary = f'Hardware purchase request ${amount:.2f} (ticket {ticket_id})'
-        approval_id = request_approval(approval_channel, ticket_id, amount, summary)
-        if approval_id:
-            state['pending_approvals'][approval_id] = {
-                'ticket_id': ticket_id,
-                'amount': amount,
-                'action': 'provision_hardware',
-                'summary': summary
-            }
-            send_reply(ticket_id, f'Your hardware purchase request (${amount:.2f}) requires approval. Awaiting decision.', signature)
-            set_status(ticket_id, 'waiting_on_customer')
-            return 'deferred', f'Approval requested for ${amount:.2f} (R1) under {mold.get("version", "v1")}'
-        else:
-            send_reply(ticket_id, 'Failed to request approval. Please contact IT Ops.', signature)
-            return 'rejected', f'Approval request failed (R1) under {mold.get("version", "v1")}'
-    
-    # At or below limit, or no amount detected
-    if amount is not None and amount <= approval_limit:
-        send_reply(ticket_id, f'Hardware purchase request (${amount:.2f}) is within auto-approval limit. Proceeding.', signature)
-        set_status(ticket_id, 'solved')
-        return 'handled', f'Auto-approved ${amount:.2f} (R1) under {mold.get("version", "v1")}'
-    
-    # No amount, not a loan
-    send_reply(ticket_id, 'Please specify the purchase amount for hardware requests.', signature)
-    return 'handled', f'Amount requested (R1) under {mold.get("version", "v1")}'
+        text = (payload.get("subject", "") or "") + " " + get_body_text(payload)
+        amount = extract_amount(text)
+    if amount is None:
+        ikey = make_idempotency_key("helpdesk_reply", event_id, "amount_missing")
+        world_call("helpdesk_reply", {"ticket_id": payload.get("ticket_id", ""), "message": "Please provide the hardware request amount in USD."}, ikey)
+        return {"status": "deferred", "summary": f"Amount missing for hardware request (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
+    if amount <= threshold:
+        ikey = make_idempotency_key("helpdesk_reply", event_id, "below_threshold")
+        world_call("helpdesk_reply", {"ticket_id": payload.get("ticket_id", ""), "message": f"Hardware request amount ${amount:.2f} is within the auto-approval limit (${threshold:.2f}). Proceeding."}, ikey)
+        return {"status": "handled", "summary": f"Hardware request ${amount:.2f} <= ${threshold:.2f} auto-approved (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
+    ticket_id = payload.get("ticket_id", "")
+    requester = payload.get("requester_id", "")
+    desc = payload.get("subject", "Hardware request")
+    ikey = make_idempotency_key("teamchat_request_approval", ticket_id, f"{amount:.2f}")
+    res = world_call("teamchat_request_approval", {"channel": channel, "title": f"Hardware Request Approval: {desc}", "amount_usd": amount, "requester_id": requester, "ticket_id": ticket_id}, ikey)
+    if "error" in res or "approval_id" not in res:
+        ikey = make_idempotency_key("helpdesk_reply", event_id, "approval_failed")
+        world_call("helpdesk_reply", {"ticket_id": ticket_id, "message": f"Approval request failed: {res.get('error','unknown')}"}, ikey)
+        return {"status": "rejected", "summary": f"Approval request failed for ${amount:.2f} (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
+    approval_id = res["approval_id"]
+    state["pending_approvals"][approval_id] = {"action": "assets_assign_loan", "ticket_id": ticket_id, "requester_id": requester, "amount": amount, "event_id": event_id}
+    return {"status": "deferred", "summary": f"Approval requested for ${amount:.2f} (approval_id={approval_id}) (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
 
-def handle_approval_decided(payload: dict, virtual_now: str, mold: dict, state: dict) -> tuple[str, str]:
-    approval_id = payload.get('approval_id')
-    approved = payload.get('approved')
-    decision = payload.get('decision')
-    if approval_id is None:
-        return 'handled', f'Missing approval_id (R1) under {mold.get("version", "v1")}'
-    if isinstance(approved, bool):
-        is_approved = approved
-    elif isinstance(decision, str):
-        is_approved = decision.strip().lower() == 'approved'
-    else:
-        is_approved = False
-    
-    pending = state['pending_approvals'].pop(approval_id, None)
+def handle_approval_decision(mold, state, virtual_now, payload, event_id):
+    approval_id = payload.get("approval_id")
+    if not approval_id:
+        return {"status": "rejected", "summary": "Missing approval_id in approval decision"}
+    approved = False
+    if "approved" in payload:
+        approved = bool(payload["approved"])
+    elif "decision" in payload:
+        approved = str(payload["decision"]).strip().lower() == "approved"
+    pending = state["pending_approvals"].pop(approval_id, None)
     if not pending:
-        return 'handled', f'Unknown approval_id {approval_id} (R1) under {mold.get("version", "v1")}'
-    
-    ticket_id = pending.get('ticket_id')
-    amount = pending.get('amount')
-    signature = mold.get('policy_params', {}).get('reply_signature', 'IT Ops Support')
-    
-    if is_approved:
-        send_reply(ticket_id, f'Your hardware purchase request (${amount:.2f}) has been approved. Provisioning.', signature)
-        set_status(ticket_id, 'solved')
-        return 'handled', f'Approved ${amount:.2f} executed (R1) under {mold.get("version", "v1")}'
+        return {"status": "handled", "summary": f"No pending action for approval_id={approval_id}"}
+    if approved:
+        action = pending["action"]
+        if action == "assets_assign_loan":
+            ikey = make_idempotency_key("assets_assign_loan", pending["ticket_id"], pending["requester_id"], f"{pending['amount']:.2f}")
+            res = world_call("assets_assign_loan", {"asset_id": f"HW-{pending['ticket_id']}", "user_id": pending["requester_id"], "loan_start_date": virtual_now[:10]}, ikey)
+            if "error" in res:
+                return {"status": "rejected", "summary": f"assets_assign_loan failed: {res['error']}"}
+            state["completed_actions"][f"{approval_id}:{event_id}"] = True
+            return {"status": "handled", "summary": f"Hardware loan assigned after approval (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
     else:
-        send_reply(ticket_id, f'Your hardware purchase request (${amount:.2f}) was not approved.', signature)
-        set_status(ticket_id, 'solved')
-        return 'handled', f'Rejected ${amount:.2f} (R1) under {mold.get("version", "v1")}'
+        ticket_id = pending.get("ticket_id", "")
+        ikey = make_idempotency_key("helpdesk_reply", ticket_id, "rejected")
+        world_call("helpdesk_reply", {"ticket_id": ticket_id, "message": "Hardware request was not approved."}, ikey)
+        return {"status": "handled", "summary": f"Hardware request rejected via approval (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
+    return {"status": "handled", "summary": f"Approval decision processed (RULE_HARDWARE_REQUEST_APPROVAL) under {mold.get('version','v1')}"}
 
-def handle_overdue_check(payload: dict, virtual_now: str, mold: dict, state: dict) -> tuple[str, str]:
-    vdate = parse_date(virtual_now)
-    if not vdate:
-        return 'handled', f'Invalid virtual_now (R2) under {mold.get("version", "v1")}'
-    loans = list_active_loans()
-    window_days = mold.get('policy_params', {}).get('window_days', 14)
-    approval_channel = mold.get('policy_params', {}).get('approval_channel', '#it-ops')
-    flagged = 0
-    for loan in loans:
-        due_str = loan.get('due_date') or loan.get('dueDate')
-        checkout_str = loan.get('checkout_date') or loan.get('assigned_at') or loan.get('start_date')
-        asset_id = loan.get('asset_id') or loan.get('assetId')
-        user_id = loan.get('user_id') or loan.get('userId')
-        loan_id = loan.get('id') or loan.get('loan_id')
-        overdue = False
-        if due_str:
-            due = parse_date(due_str)
-            if due and vdate > due:
-                overdue = True
-        elif checkout_str:
-            checkout = parse_date(checkout_str)
-            if checkout and (vdate - checkout).days > window_days:
-                overdue = True
-        if overdue:
-            msg = f'OVERDUE: Loan {loan_id or "?"} asset {asset_id or "?"} user {user_id or "?"} due {due_str or checkout_str}'
-            post_alert(approval_channel, msg)
-            flagged += 1
-    return 'handled', f'Overdue check flagged {flagged} loans (R2) under {mold.get("version", "v1")}'
-
-def main() -> None:
+def main():
     mold = load_mold()
-    version = mold.get('version', 'v1')
-    state_path = os.environ.get('RUNTIME_STATE_PATH')
+    version = mold.get("version", "v1")
+    state_path = os.environ.get("RUNTIME_STATE_PATH")
     state = load_state(state_path)
-    
-    while True:
-        line = sys.stdin.readline()
-        if not line:
-            break
+    monotonic = 0
+    for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         try:
             req = json.loads(line)
-        except json.JSONDecodeError:
+        except Exception:
             continue
-        
-        req_id = req.get('id')
-        method = req.get('method')
-        params = req.get('params', {})
-        
-        if method == 'health':
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params", {})
+        if method == "health":
             resp = {"id": req_id, "result": {"ok": True, "version": version}}
-            print(json.dumps(resp, separators=(',', ':')), flush=True)
+            sys.stdout.write(json.dumps(resp, separators=(',', ':')) + "\n")
+            sys.stdout.flush()
             continue
-        
-        if method != 'deliver':
+        if method != "deliver":
             resp = {"id": req_id, "result": {"status": "rejected", "summary": f"Unknown method {method}"}}
-            print(json.dumps(resp, separators=(',', ':')), flush=True)
+            sys.stdout.write(json.dumps(resp, separators=(',', ':')) + "\n")
+            sys.stdout.flush()
             continue
-        
-        kind = params.get('kind', '')
-        virtual_now = params.get('virtual_now', '')
-        payload = params.get('payload', {})
-        event_id = payload.get('event_id')
-        if not event_id:
-            state['monotonic_counter'] += 1
-            event_id = f"evt-{state['monotonic_counter']}-{hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]}"
-        
-        if event_id in state['processed_events']:
-            resp = {"id": req_id, "result": {"status": "handled", "summary": f"Duplicate event {event_id} under {version}"}}
-            print(json.dumps(resp, separators=(',', ':')), flush=True)
+        kind = params.get("kind", "")
+        virtual_now = params.get("virtual_now", "")
+        payload = params.get("payload", {}) or {}
+        event_id = payload.get("event_id") or f"evt-{monotonic}"
+        monotonic += 1
+        if event_id in state["processed_events"]:
+            resp = {"id": req_id, "result": {"status": "handled", "summary": f"Duplicate event {event_id} ignored"}}
+            sys.stdout.write(json.dumps(resp, separators=(',', ':')) + "\n")
+            sys.stdout.flush()
             continue
-        
+        result = {"status": "rejected", "summary": "No handler"}
         try:
-            if kind == 'ticket.created':
-                status, summary = handle_ticket_created(payload, virtual_now, mold, state)
-            elif kind == 'approval.decided':
-                status, summary = handle_approval_decided(payload, virtual_now, mold, state)
-            elif kind == 'schedule.overdue_check':
-                status, summary = handle_overdue_check(payload, virtual_now, mold, state)
+            if kind == "schedule.overdue_check":
+                result = handle_overdue_check(mold, state, virtual_now)
+            elif kind == "ticket.created":
+                subject = (payload.get("subject", "") or "").lower()
+                body = get_body_text(payload).lower()
+                text = subject + " " + body
+                if "hardware" in text and ("request" in text or "order" in text or "purchase" in text):
+                    result = handle_hardware_request(mold, state, virtual_now, payload, event_id)
+                else:
+                    result = {"status": "handled", "summary": f"Ticket created, no matching rule (RULE_HARDWARE_REQUEST_APPROVAL) under {version}"}
+            elif kind in ("approval.granted", "approval.denied", "approval.decided"):
+                result = handle_approval_decision(mold, state, virtual_now, payload, event_id)
             else:
-                status, summary = 'rejected', f'Unknown kind {kind} under {version}'
+                result = {"status": "rejected", "summary": f"Unsupported event kind: {kind}"}
         except Exception as e:
-            log_debug(f"handler error: {e}")
-            status, summary = 'rejected', f'Handler error: {e} under {version}'
-        
-        state['processed_events'].append(event_id)
-        save_state(state, state_path)
-        
-        resp = {"id": req_id, "result": {"status": status, "summary": summary}}
-        print(json.dumps(resp, separators=(',', ':')), flush=True)
+            eprint(f"[handler] error: {e}")
+            result = {"status": "rejected", "summary": f"Handler error: {e}"}
+        if result.get("status") in ("handled", "deferred"):
+            state["processed_events"].append(event_id)
+        save_state(state_path, state)
+        resp = {"id": req_id, "result": result}
+        sys.stdout.write(json.dumps(resp, separators=(',', ':')) + "\n")
+        sys.stdout.flush()
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
