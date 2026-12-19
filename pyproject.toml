@@ -1,0 +1,7 @@
+[project]
+name = "prod-halden-trail-909d82ec"
+version = "1.0.0"
+description = "IT Ops policy engine for hardware purchases and equipment loans"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
