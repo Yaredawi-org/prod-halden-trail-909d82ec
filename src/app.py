@@ -1,64 +1,59 @@
-import sys
 import json
 import os
-import re
+import sys
 import hashlib
-import datetime
+import re
+from datetime import datetime, date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-def eprint(*args, **kwargs):
-    print(*args, file=sys.stderr, **kwargs)
+def log_debug(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
 
 
-def parse_date_flexible(date_str: str) -> Optional[datetime.date]:
-    """Parse YYYY-MM-DD or full ISO UTC timestamp to date."""
-    if not date_str:
+def parse_date_flexible(s: str) -> Optional[date]:
+    """Parse YYYY-MM-DD or ISO timestamp to date. Returns None on failure."""
+    if not s:
         return None
+    s = s.strip()
     try:
-        return datetime.date.fromisoformat(date_str[:10])
-    except Exception as ex:
-        eprint(f"[WARN] Failed to parse date '{date_str}': {ex}")
+        if 'T' in s:
+            dt = datetime.fromisoformat(s.replace('Z', '+00:00'))
+            return dt.date()
+        return datetime.strptime(s, '%Y-%m-%d').date()
+    except Exception as e:
+        log_debug(f'[date-parse-error] {s}: {e}')
         return None
 
 
 def extract_amount(text: str) -> Optional[float]:
-    """Extract first $ amount from text, return float rounded to 2 decimals."""
+    """Extract first $amount from text, return as float rounded to 2 decimals."""
     if not text:
         return None
     m = re.search(r'\$\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', text)
     if m:
         try:
             return round(float(m.group(1).replace(',', '')), 2)
-        except Exception:
+        except ValueError:
             return None
     return None
 
 
-def get_amount_from_payload(payload: Dict[str, Any]) -> Optional[float]:
-    """Read amount from structured fields first, then free text."""
-    for key in ('amount', 'amount_usd', 'requested_amount', 'cost', 'price'):
+def get_body_text(payload: Dict[str, Any]) -> str:
+    """Combine common body aliases with subject for text search."""
+    parts = []
+    for key in ('message', 'description', 'body', 'text', 'subject'):
         val = payload.get(key)
-        if val is not None:
-            try:
-                return round(float(val), 2)
-            except Exception:
-                pass
-    combined = ' '.join(filter(None, [
-        str(payload.get('subject', '')),
-        str(payload.get('message', '')),
-        str(payload.get('description', '')),
-        str(payload.get('body', '')),
-        str(payload.get('text', '')),
-    ]))
-    return extract_amount(combined)
+        if val:
+            parts.append(str(val))
+    return ' '.join(parts)
 
 
 def make_idempotency_key(tool_name: str, *parts: str) -> str:
     """Deterministic SHA-256 key including tool_name."""
-    data = '|'.join([tool_name] + [str(p) for p in parts])
-    return hashlib.sha256(data.encode()).hexdigest()[:64]
+    data = '|'.join([tool_name] + list(parts))
+    return hashlib.sha256(data.encode()).hexdigest()[:32]
 
 
 def load_mold(script_dir: Path) -> Dict[str, Any]:
@@ -67,156 +62,188 @@ def load_mold(script_dir: Path) -> Dict[str, Any]:
         return json.load(f)
 
 
-def load_state(state_path: Optional[Path]) -> Dict[str, Any]:
-    if state_path and state_path.exists():
+def load_state(state_path: Optional[str]) -> Dict[str, Any]:
+    if state_path and os.path.exists(state_path):
         try:
-            with state_path.open('r', encoding='utf-8') as f:
+            with open(state_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
-        except Exception as ex:
-            eprint(f"[WARN] Failed to load state from {state_path}: {ex}")
-    return {"processed_events": [], "pending_approvals": {}, "completed_actions": {}}
+        except Exception as e:
+            log_debug(f'[state-load-error] {e}')
+    return {
+        'processed_events': [],
+        'pending_approvals': {},
+        'completed_actions': {},
+        'monotonic_counter': 0
+    }
 
 
-def save_state_atomic(state_path: Path, state: Dict[str, Any]) -> None:
-    tmp = state_path.with_suffix('.tmp')
+def save_state(state: Dict[str, Any], state_path: Optional[str]) -> None:
+    if not state_path:
+        return
+    tmp = state_path + '.tmp'
     try:
-        with tmp.open('w', encoding='utf-8') as f:
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(state, f, separators=(',', ':'))
-        tmp.replace(state_path)
-    except Exception as ex:
-        eprint(f"[ERROR] Failed to save state to {state_path}: {ex}")
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except Exception:
-                pass
+        os.replace(tmp, state_path)
+    except Exception as e:
+        log_debug(f'[state-save-error] {e}')
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
 
 
-def call_world(tool_name: str, arguments: Dict[str, Any], idempotency_key: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Write world.call request, read one response line. Returns (result_dict, error_str)."""
-    cid = f"wc-{tool_name}-{make_idempotency_key(tool_name, json.dumps(arguments, sort_keys=True))[:12]}"
-    req = {"id": cid, "method": "world.call", "params": {"tool_name": tool_name, "arguments": arguments, "idempotency_key": idempotency_key}}
-    sys.stdout.write(json.dumps(req, separators=(',', ':')) + '\n')
-    sys.stdout.flush()
+def next_monotonic_id(state: Dict[str, Any]) -> str:
+    state['monotonic_counter'] = state.get('monotonic_counter', 0) + 1
+    return f'evt-{state["monotonic_counter"]:06d}'
+
+
+def world_call(tool_name: str, arguments: Dict[str, Any], idempotency_key: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Send world.call, read one response line. Returns (result_dict, error_str)."""
+    cid = make_idempotency_key('world.call', tool_name, idempotency_key or 'none')
+    req = {
+        'id': cid,
+        'method': 'world.call',
+        'params': {
+            'tool_name': tool_name,
+            'arguments': arguments,
+            'idempotency_key': idempotency_key
+        }
+    }
+    print(json.dumps(req, separators=(',', ':')), flush=True)
     line = sys.stdin.readline()
     if not line:
-        return None, "EOF reading world response"
+        return None, 'EOF on world.call response'
     try:
         resp = json.loads(line)
-    except Exception as ex:
-        return None, f"Invalid JSON from world: {ex}"
+    except json.JSONDecodeError as e:
+        return None, f'Invalid JSON response: {e}'
     if 'error' in resp:
         return None, resp['error']
     return resp.get('result'), None
 
 
-def list_active_loans() -> List[Dict[str, Any]]:
-    """Call loans_list_active and normalize response to list of loan dicts."""
-    result, err = call_world('loans_list_active', {}, None)
-    if err:
-        eprint(f"[ERROR] loans_list_active failed: {err}")
-        return []
-    if not isinstance(result, dict):
-        return []
-    for key in ('loans', 'records', 'items', 'data'):
-        val = result.get(key)
-        if isinstance(val, list):
-            return val
-        if isinstance(val, dict):
-            return list(val.values())
-    return []
-
-
-def handle_overdue_check(virtual_now: str, mold: Dict[str, Any], state: Dict[str, Any], state_path: Optional[Path]) -> Dict[str, Any]:
+def handle_overdue_check(virtual_now: str, mold: Dict[str, Any], state: Dict[str, Any]) -> Tuple[str, List[str]]:
     """RULE-001: Daily equipment loan overdue detection."""
     loan_duration = mold.get('policy_params', {}).get('loan_duration_days', 14)
     approval_channel = mold.get('policy_params', {}).get('approval_channel', '#it-ops')
-    version = mold.get('version', 'v1')
+    virtual_date = parse_date_flexible(virtual_now)
+    if not virtual_date:
+        return 'rejected', ['Invalid virtual_now date']
     
-    now_date = parse_date_flexible(virtual_now)
-    if not now_date:
-        return {"status": "rejected", "summary": f"Invalid virtual_now '{virtual_now}' (RULE-001) under {version}"}
+    result, err = world_call('loans_list_active', {}, None)
+    if err:
+        return 'rejected', [f'loans_list_active failed: {err}']
     
-    loans = list_active_loans()
-    overdue_count = 0
+    loans = []
+    if isinstance(result, dict):
+        for key in ('loans', 'records', 'items', 'data'):
+            if key in result and isinstance(result[key], list):
+                loans = result[key]
+                break
+        if not loans and result:
+            loans = [result]
+    elif isinstance(result, list):
+        loans = result
     
+    overdue_msgs = []
     for loan in loans:
-        loan_id = loan.get('loan_id') or loan.get('id')
-        if not loan_id:
+        if not isinstance(loan, dict):
             continue
-        start_str = loan.get('start_date') or loan.get('loan_date') or loan.get('created_at')
-        start_date = parse_date_flexible(start_str) if start_str else None
+        loan_id = loan.get('loan_id') or loan.get('id')
+        start_date_str = loan.get('start_date') or loan.get('loan_date') or loan.get('created_at')
+        if not loan_id or not start_date_str:
+            continue
+        start_date = parse_date_flexible(str(start_date_str))
         if not start_date:
             continue
-        age_days = (now_date - start_date).days
-        if age_days > loan_duration:
-            msg = f"OVERDUE LOAN: Loan {loan_id} is {age_days} days old (threshold: {loan_duration} days). Started {start_str}."
-            ikey = make_idempotency_key('teamchat_post', 'overdue', loan_id, virtual_now)
-            _, err = call_world('teamchat_post', {"channel": approval_channel, "message": msg}, ikey)
-            if err:
-                eprint(f"[ERROR] teamchat_post for overdue loan {loan_id}: {err}")
-            else:
-                overdue_count += 1
+        age = (virtual_date - start_date).days
+        if age > loan_duration:
+            asset = loan.get('asset_id') or loan.get('asset') or 'unknown'
+            user = loan.get('user_id') or loan.get('user') or 'unknown'
+            msg = f'Overdue loan {loan_id}: asset {asset} loaned to {user} on {start_date_str} ({age} days, limit {loan_duration})'
+            overdue_msgs.append(msg)
+            ik = make_idempotency_key('teamchat_post', loan_id, virtual_now)
+            world_call('teamchat_post', {'channel': approval_channel, 'message': msg}, ik)
     
-    return {"status": "handled", "summary": f"Overdue check completed: {overdue_count} overdue loans posted to {approval_channel} (RULE-001) under {version}"}
+    if overdue_msgs:
+        return 'handled', [f'Posted {len(overdue_msgs)} overdue loan(s) to {approval_channel}']
+    return 'handled', ['No overdue loans found']
 
 
-def handle_hardware_request(payload: Dict[str, Any], virtual_now: str, mold: Dict[str, Any], state: Dict[str, Any], state_path: Optional[Path]) -> Dict[str, Any]:
+def handle_hardware_request(payload: Dict[str, Any], virtual_now: str, mold: Dict[str, Any], state: Dict[str, Any]) -> Tuple[str, List[str]]:
     """RULE-002: Hardware request approval gating."""
     threshold = mold.get('policy_params', {}).get('hardware_approval_threshold_usd', 300)
     approval_channel = mold.get('policy_params', {}).get('approval_channel', '#it-ops')
-    version = mold.get('version', 'v1')
     
-    amount = get_amount_from_payload(payload)
+    amount = None
+    for key in ('amount', 'amount_usd', 'requested_amount', 'cost', 'price'):
+        val = payload.get(key)
+        if val is not None:
+            try:
+                amount = round(float(val), 2)
+                break
+            except (ValueError, TypeError):
+                pass
     if amount is None:
-        return {"status": "rejected", "summary": f"Hardware request missing amount; cannot evaluate threshold (RULE-002) under {version}"}
+        body = get_body_text(payload)
+        amount = extract_amount(body)
+    
+    if amount is None:
+        return 'deferred', ['Missing amount for hardware request; cannot evaluate approval threshold']
     
     if amount <= threshold:
-        user_id = payload.get('user_id') or payload.get('requester_id') or payload.get('user')
-        asset_id = payload.get('asset_id') or payload.get('hardware_id') or payload.get('item_id')
-        if not user_id or not asset_id:
-            return {"status": "rejected", "summary": f"Hardware request below threshold but missing user_id/asset_id (RULE-002) under {version}"}
-        ikey = make_idempotency_key('assets_assign_loan', asset_id, user_id, virtual_now)
-        _, err = call_world('assets_assign_loan', {"asset_id": asset_id, "user_id": user_id}, ikey)
+        asset_id = payload.get('asset_id') or payload.get('asset')
+        user_id = payload.get('user_id') or payload.get('user') or payload.get('requester')
+        if not asset_id or not user_id:
+            return 'deferred', ['Missing asset_id or user_id for loan assignment']
+        ik = make_idempotency_key('assets_assign_loan', asset_id, user_id, str(amount))
+        result, err = world_call('assets_assign_loan', {'asset_id': asset_id, 'user_id': user_id}, ik)
         if err:
-            return {"status": "rejected", "summary": f"assets_assign_loan failed: {err} (RULE-002) under {version}"}
-        return {"status": "handled", "summary": f"Hardware request ${amount:.2f} <= ${threshold:.2f}; loan assigned directly (RULE-002) under {version}"}
+            return 'rejected', [f'assets_assign_loan failed: {err}']
+        return 'handled', [f'Assigned loan for asset {asset_id} to {user_id} (amount ${amount:.2f} <= ${threshold})']
     
-    request_id = payload.get('request_id') or payload.get('ticket_id') or payload.get('id')
-    if not request_id:
-        return {"status": "rejected", "summary": f"Hardware request over threshold but missing request_id (RULE-002) under {version}"}
+    requester = payload.get('user_id') or payload.get('user') or payload.get('requester') or 'unknown'
+    asset_id = payload.get('asset_id') or payload.get('asset') or 'unspecified'
+    reason = payload.get('reason') or payload.get('justification') or get_body_text(payload) or 'No reason provided'
     
-    msg = f"Hardware request {request_id} for ${amount:.2f} exceeds ${threshold:.2f} threshold. Approve to provision."
-    ikey = make_idempotency_key('teamchat_request_approval', request_id, virtual_now)
-    result, err = call_world('teamchat_request_approval', {"channel": approval_channel, "message": msg}, ikey)
-    if err or not result or not result.get('approval_id'):
-        return {"status": "rejected", "summary": f"Approval request failed or missing approval_id (RULE-002) under {version}"}
+    approval_msg = f'Hardware request approval required: {requester} requests asset {asset_id} (${amount:.2f}) - {reason}'
+    ik = make_idempotency_key('teamchat_request_approval', requester, asset_id, str(amount), virtual_now)
+    result, err = world_call('teamchat_request_approval', {
+        'channel': approval_channel,
+        'message': approval_msg,
+        'requester': requester,
+        'amount_usd': amount
+    }, ik)
     
-    approval_id = result['approval_id']
-    state['pending_approvals'][approval_id] = {
-        "request_id": request_id,
-        "amount": amount,
-        "payload": payload,
-        "virtual_now": virtual_now,
-        "status": "pending"
-    }
-    if state_path:
-        save_state_atomic(state_path, state)
+    if err:
+        return 'rejected', [f'teamchat_request_approval failed: {err}']
     
-    return {"status": "deferred", "summary": f"Hardware request ${amount:.2f} > ${threshold:.2f}; approval {approval_id} requested in {approval_channel} (RULE-002) under {version}"}
-
-
-def handle_approval_decision(payload: Dict[str, Any], virtual_now: str, mold: Dict[str, Any], state: Dict[str, Any], state_path: Optional[Path]) -> Dict[str, Any]:
-    """Handle approval.decision events for pending hardware approvals."""
-    version = mold.get('version', 'v1')
+    approval_id = None
+    if isinstance(result, dict):
+        approval_id = result.get('approval_id') or result.get('id')
     
-    approval_id = payload.get('approval_id')
     if not approval_id:
-        return {"status": "rejected", "summary": f"Approval decision missing approval_id (RULE-002) under {version}"}
+        return 'rejected', ['Approval request did not return approval_id']
     
-    pending = state['pending_approvals'].get(approval_id)
-    if not pending:
-        return {"status": "handled", "summary": f"Approval {approval_id} not found or already processed (RULE-002) under {version}"}
+    state['pending_approvals'][approval_id] = {
+        'action': 'assets_assign_loan',
+        'arguments': {'asset_id': asset_id, 'user_id': requester},
+        'idempotency_key': make_idempotency_key('assets_assign_loan', asset_id, requester, str(amount)),
+        'amount': amount,
+        'requester': requester,
+        'asset_id': asset_id
+    }
+    
+    return 'deferred', [f'Approval requested (ID: {approval_id}) for ${amount:.2f} > ${threshold}']
+
+
+def handle_approval_decision(payload: Dict[str, Any], mold: Dict[str, Any], state: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """Handle approval.decision events."""
+    approval_id = payload.get('approval_id') or payload.get('id')
+    if not approval_id:
+        return 'rejected', ['Missing approval_id in decision event']
     
     approved = False
     if 'approved' in payload:
@@ -224,47 +251,63 @@ def handle_approval_decision(payload: Dict[str, Any], virtual_now: str, mold: Di
     elif 'decision' in payload:
         approved = str(payload['decision']).strip().lower() == 'approved'
     
-    if approved:
-        req_payload = pending['payload']
-        user_id = req_payload.get('user_id') or req_payload.get('requester_id') or req_payload.get('user')
-        asset_id = req_payload.get('asset_id') or req_payload.get('hardware_id') or req_payload.get('item_id')
-        if not user_id or not asset_id:
-            state['pending_approvals'][approval_id]['status'] = 'failed_missing_ids'
-            if state_path:
-                save_state_atomic(state_path, state)
-            return {"status": "rejected", "summary": f"Approved but missing user_id/asset_id for {approval_id} (RULE-002) under {version}"}
-        ikey = make_idempotency_key('assets_assign_loan', asset_id, user_id, approval_id)
-        _, err = call_world('assets_assign_loan', {"asset_id": asset_id, "user_id": user_id}, ikey)
+    pending = state['pending_approvals'].pop(approval_id, None)
+    if not pending:
+        return 'handled', [f'No pending action for approval_id {approval_id} (already processed or unknown)']
+    
+    event_id = payload.get('event_id')
+    if event_id:
+        dedup_key = f'approval:{approval_id}:{event_id}'
+        if dedup_key in state['completed_actions']:
+            return 'handled', [f'Duplicate approval decision {event_id} for {approval_id}']
+        state['completed_actions'][dedup_key] = True
+    
+    if not approved:
+        requester = pending.get('requester', 'unknown')
+        asset_id = pending.get('asset_id', 'unknown')
+        amount = pending.get('amount', 0)
+        ik = make_idempotency_key('teamchat_post', 'rejected', approval_id)
+        world_call('teamchat_post', {
+            'channel': mold.get('policy_params', {}).get('approval_channel', '#it-ops'),
+            'message': f'Hardware request REJECTED: {requester} request for asset {asset_id} (${amount:.2f}) was not approved.'
+        }, ik)
+        return 'handled', [f'Approval {approval_id} rejected; requester notified']
+    
+    action = pending.get('action')
+    args = pending.get('arguments', {})
+    ik = pending.get('idempotency_key')
+    if action == 'assets_assign_loan' and args:
+        result, err = world_call(action, args, ik)
         if err:
-            state['pending_approvals'][approval_id]['status'] = 'failed_assign'
-            if state_path:
-                save_state_atomic(state_path, state)
-            return {"status": "rejected", "summary": f"assets_assign_loan failed after approval: {err} (RULE-002) under {version}"}
-        state['pending_approvals'][approval_id]['status'] = 'completed'
-        state['completed_actions'][f"assign_{approval_id}"] = True
-    else:
-        state['pending_approvals'][approval_id]['status'] = 'rejected'
+            return 'rejected', [f'{action} failed after approval: {err}']
+        return 'handled', [f'Approved loan assigned: {args.get("asset_id")} to {args.get("user_id")}']
     
-    if state_path:
-        save_state_atomic(state_path, state)
-    
-    return {"status": "handled", "summary": f"Approval {approval_id} {'approved and loan assigned' if approved else 'rejected'} (RULE-002) under {version}"}
+    return 'rejected', [f'Unknown approved action: {action}']
 
 
-def main() -> int:
+def classify_and_handle(kind: str, payload: Dict[str, Any], virtual_now: str, mold: Dict[str, Any], state: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """Route event to appropriate handler."""
+    if kind == 'schedule.overdue_check':
+        return handle_overdue_check(virtual_now, mold, state)
+    
+    if kind in ('ticket.created', 'request.created', 'hardware.requested', 'asset.requested'):
+        return handle_hardware_request(payload, virtual_now, mold, state)
+    
+    if kind in ('approval.decision', 'approval.decided', 'approval.response'):
+        return handle_approval_decision(payload, mold, state)
+    
+    return 'rejected', [f'Unsupported event kind: {kind}']
+
+
+def main() -> None:
     script_dir = Path(__file__).parent.resolve()
     mold = load_mold(script_dir)
-    
-    state_path_str = os.environ.get('RUNTIME_STATE_PATH')
-    state_path = Path(state_path_str).resolve() if state_path_str else None
-    
-    if state_path:
-        state = load_state(state_path)
-    else:
-        state = load_state(None)
-    
     version = mold.get('version', 'v1')
-    event_kinds = set(mold.get('event_kinds', []))
+    
+    state_path = os.environ.get('RUNTIME_STATE_PATH')
+    state = load_state(state_path)
+    
+    log_debug(f'[startup] version={version} state_path={state_path or "memory"}')
     
     while True:
         line = sys.stdin.readline()
@@ -273,10 +316,11 @@ def main() -> int:
         line = line.strip()
         if not line:
             continue
+        
         try:
             req = json.loads(line)
-        except Exception as ex:
-            eprint(f"[ERROR] Invalid JSON request: {ex}")
+        except json.JSONDecodeError as e:
+            log_debug(f'[json-decode-error] {e}')
             continue
         
         req_id = req.get('id')
@@ -284,53 +328,42 @@ def main() -> int:
         params = req.get('params', {}) or {}
         
         if method == 'health':
-            resp = {"id": req_id, "result": {"ok": True, "version": version}}
-            sys.stdout.write(json.dumps(resp, separators=(',', ':')) + '\n')
-            sys.stdout.flush()
+            resp = {'id': req_id, 'result': {'ok': True, 'version': version}}
+            print(json.dumps(resp, separators=(',', ':')), flush=True)
             continue
         
         if method != 'deliver':
-            resp = {"id": req_id, "result": {"status": "rejected", "summary": f"Unknown method {method} under {version}"}}
-            sys.stdout.write(json.dumps(resp, separators=(',', ':')) + '\n')
-            sys.stdout.flush()
+            resp = {'id': req_id, 'result': {'status': 'rejected', 'summary': f'Unknown method: {method}'}}
+            print(json.dumps(resp, separators=(',', ':')), flush=True)
             continue
         
         kind = params.get('kind', '')
         virtual_now = params.get('virtual_now', '')
         payload = params.get('payload', {}) or {}
         
-        event_id = payload.get('event_id') or f"evt-{make_idempotency_key('event', kind, virtual_now, json.dumps(payload, sort_keys=True))[:12]}"
+        event_id = payload.get('event_id')
+        if not event_id:
+            event_id = next_monotonic_id(state)
         
         if event_id in state['processed_events']:
-            resp = {"id": req_id, "result": {"status": "handled", "summary": f"Duplicate event {event_id} ignored under {version}"}}
-            sys.stdout.write(json.dumps(resp, separators=(',', ':')) + '\n')
-            sys.stdout.flush()
+            resp = {'id': req_id, 'result': {'status': 'handled', 'summary': f'Duplicate event_id {event_id} ignored'}}
+            print(json.dumps(resp, separators=(',', ':')), flush=True)
             continue
         
         try:
-            if kind == 'schedule.overdue_check':
-                result = handle_overdue_check(virtual_now, mold, state, state_path)
-            elif kind in ('hardware.requested', 'hardware.request.created', 'ticket.created') and (payload.get('type') == 'hardware' or 'hardware' in str(payload.get('subject', '')).lower() or get_amount_from_payload(payload) is not None):
-                result = handle_hardware_request(payload, virtual_now, mold, state, state_path)
-            elif kind in ('approval.decision', 'approval.decided', 'approval.response'):
-                result = handle_approval_decision(payload, virtual_now, mold, state, state_path)
-            else:
-                result = {"status": "handled", "summary": f"Event kind '{kind}' not handled by any rule under {version}"}
-        except Exception as ex:
-            eprint(f"[ERROR] Handler exception for {kind}: {ex}")
-            result = {"status": "rejected", "summary": f"Handler error: {ex} under {version}"}
-        
-        if result.get('status') in ('handled', 'deferred'):
+            status, details = classify_and_handle(kind, payload, virtual_now, mold, state)
             state['processed_events'].append(event_id)
-            if state_path:
-                save_state_atomic(state_path, state)
+            if len(state['processed_events']) > 10000:
+                state['processed_events'] = state['processed_events'][-5000:]
+            summary = '; '.join(details) + f' (RULE-001/RULE-002) under {version}'
+            resp = {'id': req_id, 'result': {'status': status, 'summary': summary}}
+        except Exception as e:
+            log_debug(f'[handler-error] {e}')
+            resp = {'id': req_id, 'result': {'status': 'rejected', 'summary': f'Internal error: {e}'}}
         
-        resp = {"id": req_id, "result": result}
-        sys.stdout.write(json.dumps(resp, separators=(',', ':')) + '\n')
-        sys.stdout.flush()
-    
-    return 0
+        print(json.dumps(resp, separators=(',', ':')), flush=True)
+        save_state(state, state_path)
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    main()

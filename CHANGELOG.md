@@ -2,7 +2,7 @@
 
 ## v1 (2026-12-18)
 - Initial implementation compiled from 4 discovery Q&As.
-- RULE-001: Daily equipment loan overdue detection (loan_duration_days=14, posts to #it-ops).
-- RULE-002: Hardware request approval gating (threshold=$300, approval in #it-ops).
-- State persistence via RUNTIME_STATE_PATH (processed_events, pending_approvals, completed_actions).
-- Deterministic idempotency keys, virtual time, stdio JSON-RPC protocol.
+- RULE-001: Daily overdue loan detection with `loans_list_active` + `teamchat_post` to `#it-ops`.
+- RULE-002: Hardware request approval gating over $300 via `teamchat_request_approval` + `assets_assign_loan`.
+- State persistence via `RUNTIME_STATE_PATH` (processed events, pending approvals, completed actions).
+- stdio JSON-RPC v1 wire protocol with `world.call` for external tools.

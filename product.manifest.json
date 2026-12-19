@@ -2,7 +2,7 @@
   "product_id": "prod-halden-trail-909d82ec",
   "version": "v1",
   "language": "python",
-  "rationale": "Single-file stdlib-only Python 3.10 entrypoint implementing deterministic policy engine for Halden Trail: daily equipment loan overdue checks (RULE-001) and hardware request approval gating over $300 (RULE-002). Uses virtual time, atomic state persistence, idempotent world calls, and strict stdio JSON-RPC protocol.",
+  "rationale": "Single-file stdlib-only Python 3.10 implementation of the Halden Trail policy engine. Implements daily overdue loan checks (RULE-001) and hardware request approval gating over $300 (RULE-002) using only standard library modules. State persisted via RUNTIME_STATE_PATH or kept in-memory across deliveries. Communicates over stdio JSON-RPC with world.call for external tools.",
   "build_command": [
     "/usr/bin/python3",
     "-m",
