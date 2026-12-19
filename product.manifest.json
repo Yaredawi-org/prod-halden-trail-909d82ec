@@ -2,7 +2,7 @@
   "product_id": "prod-halden-trail-909d82ec",
   "version": "v1",
   "language": "python",
-  "rationale": "Single-file stdlib-only Python 3.10 implementation of the Halden Trail equipment loan management policy engine. Implements all three rules (hardware approval gate, loan assignment on approval, daily overdue flagging) with deterministic state persistence, virtual-time semantics, and strict stdio JSON-RPC protocol compliance.",
+  "rationale": "Single-file stdlib-only Python 3.10 service implementing Halden Trail equipment loan management with approval workflows and daily overdue detection. Uses stdio JSON-RPC protocol, persists state across restarts via optional RUNTIME_STATE_PATH, and enforces all policy rules from mold.json.",
   "build_command": [
     "/usr/bin/python3",
     "-m",

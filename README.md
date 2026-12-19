@@ -15,8 +15,8 @@ Automated equipment loan management with approval workflows and daily overdue de
 ├── pyproject.toml
 └── src/
     ├── __init__.py
-    ├── app.py          # Main entrypoint (policy engine + stdio JSON-RPC server)
-    └── mold.json       # Written by harness at build time
+    ├── app.py          # Main entrypoint (stdio JSON-RPC server)
+    └── mold.json       # Injected by harness (policy, services, rules)
 ```
 
 ## Build & Run
@@ -30,30 +30,32 @@ make run     # python3 src/app.py
 
 ## Wire Protocol: `stdio_jsonrpc_v1`
 - **stdin**: Newline-delimited JSON-RPC requests (`{"id": "...", "method": "health|deliver", "params": {...}}`)
-- **stdout**: Single-line JSON-RPC responses only (flushed after each write)
-- **stderr**: Debug/error logs
+- **stdout**: Single-line JSON-RPC responses only (flush after each write)
+- **stderr**: Debug logs
 
 ### Methods
 - `health` → `{"ok": true, "version": "v1"}`
-- `deliver` with `params: {kind, virtual_now, payload}` → `{"status": "handled|deferred|rejected", "summary": "... (RULE_ID) under v1"}`
+- `deliver` with `params: { "kind": "ticket.created|approval.decided|schedule.overdue_check", "virtual_now": "ISO-8601 UTC", "payload": {...} }`
+  - Returns `{"status": "handled|deferred|rejected", "summary": "... (RULE_ID) under v1"}`
+  - On approval-required: calls `teamchat_request_approval`, stores pending action, returns `deferred`
+  - On approval decision: executes stored `assets_assign_loan` if approved, returns `handled`
+  - On schedule: calls `loans_list_active`, posts overdue notices via `teamchat_post`
 
-## Supported Event Kinds
-| Kind | Description |
-|------|-------------|
-| `ticket.created` | New hardware/loan request ticket |
-| `approval.decided` | Approval decision (approved/rejected) |
-| `schedule.overdue_check` | Daily scheduled overdue scan |
+## Event Kinds
+- `ticket.created` — Hardware loan request (may trigger approval if amount > $300)
+- `approval.decided` — Approval decision for pending hardware request
+- `schedule.overdue_check` — Daily cron to flag overdue loans
 
 ## Services (World Tools)
-| Tool | Mutating | Purpose |
-|------|----------|---------|
-| `helpdesk_reply` | Yes | Reply on a helpdesk ticket |
-| `helpdesk_note` | Yes | Add internal note to ticket |
-| `helpdesk_set_status` | Yes | Update ticket status |
-| `assets_assign_loan` | Yes | Assign hardware loan after approval |
-| `loans_list_active` | No | List active equipment loans |
-| `teamchat_request_approval` | Yes | Post approval request to teamchat |
-| `teamchat_post` | Yes | Post notification to teamchat |
+| Tool | Purpose | Mutating |
+|------|---------|----------|
+| `helpdesk_reply` | Send reply on ticket | Yes |
+| `helpdesk_note` | Add internal note | Yes |
+| `helpdesk_set_status` | Update ticket status | Yes |
+| `assets_assign_loan` | Assign hardware loan | Yes |
+| `loans_list_active` | List active loans | No |
+| `teamchat_request_approval` | Post approval request | Yes |
+| `teamchat_post` | Post notification | Yes |
 
 ## Rules
 | Rule ID | Trigger | Action |
@@ -63,11 +65,9 @@ make run     # python3 src/app.py
 | `daily_overdue_flagging` | `schedule.overdue_check` | Flag overdue loans via `teamchat_post` |
 
 ## Policy Parameters
-| Parameter | Value | Description |
-|-----------|-------|-------------|
-| `standard_loan_duration_days` | 14 | Default loan period |
-| `hardware_approval_threshold_usd` | 300 | Approval required above this amount |
-| `approval_channel` | `#it-ops` | Channel for approval requests |
-| `overdue_check_channel` | `#it-ops` | Channel for overdue notifications |
-| `overdue_check_frequency` | `daily` | Schedule frequency |
-| `idempotency_key_required` | `true` | Enforce idempotency keys |
+- `standard_loan_duration_days`: 14
+- `hardware_approval_threshold_usd`: 300
+- `approval_channel`: `#it-ops`
+- `overdue_check_channel`: `#it-ops`
+- `overdue_check_frequency`: `daily`
+- `idempotency_key_required`: true
