@@ -1,11 +1,7 @@
 [project]
-name = "halden-trail-overdue-check"
+name = "halden-trail-overdue-checker"
 version = "1.0.0"
-description = "Daily overdue equipment loan check for Halden Trail"
+description = "Daily overdue equipment loan checker for Halden Trail"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
-
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
