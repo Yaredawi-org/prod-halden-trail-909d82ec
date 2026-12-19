@@ -1,7 +1,12 @@
 [project]
-name = "halden-trail-loan-automation"
+name = "halden-trail-loan-management"
 version = "1.0.0"
-description = "Equipment loan automation for Halden Trail"
+description = "Automated equipment loan management with approval workflows and daily overdue detection."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+license = {text = "MIT"}
+classifiers = [
+    "Programming Language :: Python :: 3.10",
+    "License :: OSI Approved :: MIT License",
+]

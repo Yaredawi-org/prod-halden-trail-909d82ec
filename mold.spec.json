@@ -2,9 +2,9 @@
   "product_id": "prod-halden-trail-909d82ec",
   "version": "v1",
   "client_name": "Halden Trail",
-  "summary": "Automates equipment loan processing with policy-driven approval thresholds, 14-day standard loan duration, daily overdue checks, and teamchat notifications for IT operations.",
+  "summary": "Automated equipment loan management with approval workflows and daily overdue detection.",
   "target_language": "python",
-  "language_rationale": "No language specified in requirements; default to auto-detection.",
+  "language_rationale": "No language specified in request or World context.",
   "test_language": "python",
   "success_metrics": {},
   "services": [
@@ -168,33 +168,25 @@
   ],
   "rules": [
     {
-      "rule_id": "hw_request_approval_required",
-      "title": "Hardware request approval threshold",
-      "description": "On ticket.created for hardware request, if amount_usd > hardware_approval_threshold_usd, call teamchat_request_approval with channel=approval_channel and summary including ticket_id and amount; else call assets_assign_loan with due_date = start_date + standard_loan_duration_days.",
+      "rule_id": "hw_approval_gate",
+      "title": "Hardware request approval gate",
+      "description": "On ticket.created event, if request amount > hardware_approval_threshold_usd, call teamchat_request_approval with channel=approval_channel, summary='Hardware request approval needed for ticket {ticket_id}', idempotency_key='approval-{ticket_id}'.",
       "deterministic": true,
       "condition": {},
       "action": {}
     },
     {
-      "rule_id": "loan_assignment_after_approval",
+      "rule_id": "loan_assignment_on_approval",
       "title": "Assign loan after approval",
-      "description": "On approval.decided with status=approved and context.hardware_request=true, call assets_assign_loan with asset_id, user_id, and due_date = start_date + standard_loan_duration_days.",
+      "description": "On approval.decided event with approved=true, call assets_assign_loan with asset_id, user_id from event, due_date=virtual_now + standard_loan_duration_days days, idempotency_key='loan-{approval_id}'.",
       "deterministic": true,
       "condition": {},
       "action": {}
     },
     {
-      "rule_id": "daily_overdue_check",
-      "title": "Daily overdue loan notification",
-      "description": "On schedule.overdue_check, call loans_list_active, filter loans where due_date < virtual_now, and for each overdue loan call teamchat_post with channel=overdue_notification_channel and message including loan_id, asset_id, user_id, and due_date.",
-      "deterministic": true,
-      "condition": {},
-      "action": {}
-    },
-    {
-      "rule_id": "idempotency_on_mutating_calls",
-      "title": "Idempotency key required",
-      "description": "All mutating service calls (helpdesk_reply, helpdesk_note, helpdesk_set_status, assets_assign_loan, teamchat_request_approval, teamchat_post) must include a unique idempotency_key parameter.",
+      "rule_id": "daily_overdue_flagging",
+      "title": "Daily overdue loan flagging",
+      "description": "On schedule.overdue_check event, call loans_list_active, then for each loan where start_date + standard_loan_duration_days days < virtual_now, call teamchat_post with channel=overdue_check_channel, message='Loan {loan_id} overdue', idempotency_key='overdue-{loan_id}'.",
       "deterministic": true,
       "condition": {},
       "action": {}
@@ -202,75 +194,54 @@
   ],
   "decisions": [
     {
-      "key": "standard_loan_duration_days",
-      "value": 14,
-      "source": "ops_lead Q&A: Standard equipment loans are within 14 days.",
-      "is_default": false,
-      "rationale": "Directly stated by ops_lead as standard loan period."
+      "key": "target_language",
+      "value": "auto",
+      "source": "World context",
+      "is_default": true,
+      "rationale": "No language specified in request or World context."
     },
     {
-      "key": "hardware_approval_threshold_usd",
-      "value": 300,
-      "source": "finance_lead Q&A: Any hardware request above $300 requires approval in #it-ops before provisioning.",
-      "is_default": false,
-      "rationale": "Explicit threshold from finance_lead for approval requirement."
+      "key": "test_language",
+      "value": "auto",
+      "source": "World context",
+      "is_default": true,
+      "rationale": "No test language specified."
     },
     {
-      "key": "approval_channel",
-      "value": "#it-ops",
-      "source": "finance_lead Q&A: approval in #it-ops; ops_lead Q&A: flag overdue items in #it-ops.",
-      "is_default": false,
-      "rationale": "Consistent channel for both approval requests and overdue notifications."
-    },
-    {
-      "key": "overdue_check_frequency",
-      "value": "daily",
-      "source": "ops_lead Q&A: Run schedule.overdue_check daily using virtual_now.",
-      "is_default": false,
-      "rationale": "Explicit schedule frequency from ops_lead."
-    },
-    {
-      "key": "overdue_notification_channel",
-      "value": "#it-ops",
-      "source": "ops_lead Q&A: flag overdue items in #it-ops.",
-      "is_default": false,
-      "rationale": "Same channel as approvals for operational visibility."
-    },
-    {
-      "key": "idempotency_required",
+      "key": "idempotency_key_required",
       "value": true,
-      "source": "finance_lead Q&A: Pass idempotency_key on every mutating call.",
+      "source": "finance_lead Q&A",
       "is_default": false,
-      "rationale": "Mandatory idempotency for all mutating operations."
+      "rationale": "Finance lead mandates idempotency_key on every mutating call."
     }
   ],
   "policy_params": {
     "standard_loan_duration_days": 14,
     "hardware_approval_threshold_usd": 300,
     "approval_channel": "#it-ops",
+    "overdue_check_channel": "#it-ops",
     "overdue_check_frequency": "daily",
-    "overdue_notification_channel": "#it-ops",
-    "idempotency_required": true
+    "idempotency_key_required": true
   },
   "discovery_transcript": [
     {
       "persona_id": "ops_lead",
-      "question": "What are the exact refund policy rules (amount thresholds, time windows, product categories, customer tiers) that determine automatic approval vs. mandatory manual review, and how are seasonal policy changes communicated so the system can be updated within a week without a project?",
+      "question": "What are the exact refund policy decision rules (amount limits, eligible categories, customer tenure, fraud signals) that separate auto-approved from human-reviewed tickets, and how do you currently communicate seasonal policy changes to ensure same-week system updates?",
       "answer": "Standard equipment loans are within 14 days. Run schedule.overdue_check daily using virtual_now to flag overdue items in #it-ops."
     },
     {
       "persona_id": "ops_lead",
-      "question": "Clarify: Is \"refund\" monetary repayment or equipment return? If monetary, specify exact policy rules (amount thresholds, time windows, product categories, customer tiers) for auto\u2011approval vs manual review. If equipment, confirm loan policy (14\u2011day standard) and any refund\u2011like rules.",
+      "question": "What are the exact refund auto\u2011approval rules (amount thresholds, eligible categories, customer tenure, fraud signals) and how are seasonal policy changes delivered to the system for same\u2011week deployment?",
       "answer": "Standard equipment loans are within 14 days. Run schedule.overdue_check daily using virtual_now to flag overdue items in #it-ops."
     },
     {
       "persona_id": "finance_lead",
-      "question": "What are the exact refund policy rules \u2014 maximum amounts per category, eligible/ineligible reasons, time-window limits, required proof types, and the precise conditions that make a refund \"routine\" (auto-approve) versus \"exception\" (requires your team's manual sign-off)?",
+      "question": "What are the exact refund policy rules \u2014 dollar thresholds, product categories, time windows, customer tiers, and denial reasons \u2014 that determine auto-approve vs. escalate to your team, and how do you currently encode seasonal policy changes so they can be deployed in days, not sprints?",
       "answer": "Any hardware request above $300 requires approval in #it-ops before provisioning. Pass idempotency_key on every mutating call."
     },
     {
       "persona_id": "finance_lead",
-      "question": "Please specify the refund policy: maximum auto-approve amount, eligible reasons, time window from purchase, required proof, and conditions requiring manual approval.",
+      "question": "What are the exact refund policy rules \u2014 amount thresholds, product categories, time windows, customer tiers, denial reasons \u2014 for auto\u2011approve vs escalate, and how are seasonal changes encoded for deployment within a week?",
       "answer": "Any hardware request above $300 requires approval in #it-ops before provisioning. Pass idempotency_key on every mutating call."
     }
   ],
