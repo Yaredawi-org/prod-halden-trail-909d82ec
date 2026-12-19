@@ -11,16 +11,17 @@ Automates hardware request approval routing, loan provisioning, daily overdue fl
 ```
 .
 ├── src/
-│   ├── app.py          # Main entrypoint (policy engine + stdio JSON-RPC server)
-│   └── __init__.py     # Empty package marker
-├── pyproject.toml      # PEP 621 project metadata (no dependencies)
+│   ├── app.py          # Main entrypoint (JSON-RPC over stdio)
+│   ├── __init__.py     # Empty package marker
+│   └── mold.json       # Injected by harness (policy, services, rules)
+├── pyproject.toml      # PEP 621 metadata (no dependencies)
+├── Makefile            # check / run targets
 ├── README.md           # This file
 ├── .gitignore
 ├── .gitattributes
 ├── .editorconfig
 ├── .env.example
-├── CHANGELOG.md
-└── Makefile
+└── CHANGELOG.md
 ```
 
 ## Build & Run
@@ -30,46 +31,44 @@ make run     # python3 src/app.py
 ```
 
 ## Environment
-- `RUNTIME_STATE_PATH` (optional): Path to JSON file for persisting `processed_events`, `pending_approvals`, and `completed_actions` across restarts and blue-green swaps. If unset, state is kept in memory for the process lifetime.
+- `RUNTIME_STATE_PATH` (optional): Path to JSON state file for persistence across restarts and blue-green swaps. If unset, state is kept in memory only.
 
 ## Wire Protocol: `stdio_jsonrpc_v1`
-The process reads newline-delimited JSON-RPC requests from `stdin` and writes single-line JSON responses to `stdout` (flushed after each write). Debug logs go to `stderr`.
+- **stdin**: newline-delimited JSON-RPC requests
+- **stdout**: single-line JSON-RPC responses (flushed after each write)
+- **stderr**: debug logs only
 
 ### Methods
-- `health` → `{ "ok": true, "version": "v1" }`
-- `deliver` with `params: { "kind": string, "virtual_now": string (ISO-8601 date or timestamp), "payload": object }`
+- `health` → `{ok: true, version: "v1"}`
+- `deliver` with `params: {kind, virtual_now, payload}` → `{status: "handled"|"deferred"|"rejected", summary: "... (R1) under v1"}`
 
-### Supported `event_kinds`
-| Kind | Description |
-|------|-------------|
-| `ticket.created` | New helpdesk ticket (hardware request or refund) |
-| `approval.decided` | Approval decision from teamchat |
-| `schedule.overdue_check` | Daily scheduled overdue loan scan |
+## Supported `event_kinds`
+- `ticket.created` — hardware requests, refund requests
+- `approval.decided` — approval outcomes for hardware/refund exceptions
+- `schedule.overdue_check` — daily overdue loan scan
 
-### Services (World Tools)
+## Services (World Tools)
 | Tool | Mutating | Purpose |
 |------|----------|---------|
-| `helpdesk_reply` | yes | Send reply on a ticket |
-| `helpdesk_note` | yes | Add internal note to a ticket |
+| `helpdesk_reply` | yes | Reply on a ticket |
+| `helpdesk_note` | yes | Internal note on a ticket |
 | `helpdesk_set_status` | yes | Update ticket status |
-| `assets_assign_loan` | yes | Assign hardware loan after approval |
-| `loans_list_active` | no | List active equipment loans |
-| `teamchat_request_approval` | yes | Post approval request to channel |
-| `teamchat_post` | yes | Post notification to channel |
+| `assets_assign_loan` | yes | Provision hardware loan |
+| `loans_list_active` | no | List active loans |
+| `teamchat_request_approval` | yes | Request approval in teamchat |
+| `teamchat_post` | yes | Post notification to teamchat |
 
-### Rules
-| Rule ID | Title | Trigger | Action |
-|---------|-------|---------|--------|
-| `hw_request_approval_routing` | Route hardware requests above threshold for approval | `ticket.created` (hardware, amount > $300) | `teamchat_request_approval` + `helpdesk_note` |
-| `hw_request_provisioning` | Provision approved hardware request as loan | `approval.decided` (approved) | `assets_assign_loan` + `helpdesk_set_status` + `helpdesk_reply` |
-| `daily_overdue_flagging` | Flag overdue loans daily | `schedule.overdue_check` | `loans_list_active` → `teamchat_post` + `helpdesk_note` |
-| `refund_ticket_auto_resolve` | Auto-resolve routine refund tickets | `ticket.created` (refund) | `loans_list_active` → `helpdesk_set_status`/`helpdesk_reply` or `teamchat_request_approval` |
+## Rules
+| Rule ID | Title | Trigger |
+|-------|-------|---------|
+| `hw_request_approval_routing` | Route hardware requests above threshold for approval | `ticket.created` + amount > $300 |
+| `hw_request_provisioning` | Provision approved hardware request as loan | `approval.decided` (approved) or `ticket.created` (≤$300) |
+| `daily_overdue_flagging` | Flag overdue loans daily | `schedule.overdue_check` |
+| `refund_ticket_auto_resolve` | Auto-resolve routine refund tickets | `ticket.created` (refund) |
 
-### Policy Parameters
-| Parameter | Value |
-|-----------|-------|
-| `standard_loan_duration_days` | 14 |
-| `hardware_request_approval_threshold_usd` | 300 |
-| `approval_channel` | `#it-ops` |
-| `overdue_check_channel` | `#it-ops` |
-| `idempotency_key_required` | true |
+## Policy Parameters
+- `standard_loan_duration_days`: 14
+- `hardware_request_approval_threshold_usd`: 300
+- `approval_channel`: `#it-ops`
+- `overdue_check_channel`: `#it-ops`
+- `idempotency_key_required`: true

@@ -2,7 +2,7 @@
   "product_id": "prod-halden-trail-909d82ec",
   "version": "v1",
   "language": "python",
-  "rationale": "Single-file stdlib-only Python 3.10 implementation of the Halden Trail policy engine. Implements all four rules (hardware request approval routing, provisioning, daily overdue flagging, refund auto-resolve) with deterministic state persistence, virtual-time semantics, and strict stdio JSON-RPC protocol.",
+  "rationale": "Single-file stdlib-only Python 3.10 entrypoint implementing the Halden Trail policy engine with deterministic JSON-RPC over stdio, state persistence, and all four rules (hardware request approval routing, provisioning, daily overdue flagging, refund auto-resolve).",
   "build_command": [
     "/usr/bin/python3",
     "-m",
