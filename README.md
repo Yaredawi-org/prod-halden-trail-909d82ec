@@ -15,7 +15,7 @@ Automates daily equipment loan overdue checks and enforces hardware request appr
 ├── pyproject.toml
 └── src/
     ├── __init__.py
-    ├── app.py          # main entrypoint (stdio JSON-RPC)
+    ├── app.py          # main entrypoint (stdlib only)
     └── mold.json       # written by harness at build time
 ```
 
@@ -26,7 +26,7 @@ make run     # python3 src/app.py
 ```
 
 ## Environment
-- `RUNTIME_STATE_PATH` (optional): path to JSON state file for `processed_events`, `pending_approvals`, `completed_actions`. If unset, state is kept in-memory only (lost on restart).
+- `RUNTIME_STATE_PATH` (optional): path to JSON state file for `processed_events`, `pending_approvals`, `completed_actions`. If unset, state is kept in-memory across deliveries (survives blue-green swaps only if the process stays alive).
 
 ## Wire protocol: `stdio_jsonrpc_v1`
 - `stdin`: newline-delimited JSON requests (`health`, `deliver`).
@@ -47,8 +47,8 @@ Response: `{"id":"d1","result":{"status":"handled","summary":"Posted 2 overdue l
 
 ## Supported `event_kinds`
 - `schedule.overdue_check` — daily overdue loan scan (RULE-001)
-- `ticket.created`, `request.created`, `hardware.request.created` — hardware request intake (RULE-002)
-- `approval.decision`, `approval.decided`, `teamchat.approval.decision` — approval callbacks (RULE-002)
+- `hardware.requested` / `hardware.request.created` / `ticket.created` — hardware provisioning requests with amount (RULE-002)
+- `approval.decided` / `approval.decision` / `approval.response` — approval outcomes for pending hardware requests
 
 ## Services (World tools)
 | Tool | Mutating | Purpose |
@@ -56,19 +56,19 @@ Response: `{"id":"d1","result":{"status":"handled","summary":"Posted 2 overdue l
 | `helpdesk_reply` | yes | Reply to a ticket |
 | `helpdesk_note` | yes | Add internal note |
 | `helpdesk_set_status` | yes | Change ticket status |
-| `assets_assign_loan` | yes | Provision hardware loan |
+| `assets_assign_loan` | yes | Assign hardware loan |
 | `loans_list_active` | no | List active loans |
-| `teamchat_request_approval` | yes | Request approval in #it-ops |
+| `teamchat_request_approval` | yes | Request approval in channel |
 | `teamchat_post` | yes | Post message to channel |
 
 ## Rules
-| Rule ID | Title | Trigger | Action |
-|---------|-------|---------|--------|
-| RULE-001 | Daily equipment loan overdue detection | `schedule.overdue_check` | List active loans, compute age > 14 days, post each to #it-ops |
-| RULE-002 | Hardware request approval gating | Hardware request events | If amount > $300, request approval; else assign loan directly |
+| Rule | Trigger | Action |
+|------|---------|--------|
+| RULE-001 | `schedule.overdue_check` | Call `loans_list_active`, compute overdue where loan age > 14 days (from `virtual_now`), post each to `#it-ops` via `teamchat_post` |
+| RULE-002 | Hardware request with amount > $300 | Call `teamchat_request_approval` in `#it-ops` with idempotency key; on approval, call `assets_assign_loan` |
 
 ## Policy params
 - `loan_duration_days`: 14
 - `hardware_approval_threshold_usd`: 300
-- `approval_channel`: #it-ops
+- `approval_channel`: `#it-ops`
 - `idempotency_key_required`: true
