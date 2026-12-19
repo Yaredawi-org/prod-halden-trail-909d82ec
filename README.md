@@ -1,6 +1,11 @@
-# Halden Trail Policy Engine (prod-halden-trail-909d82ec v1)
+# Halden Trail — Equipment Loan Automation (v1)
 
-Automates daily equipment loan overdue checks and enforces hardware request approvals over $300 in #it-ops.
+**Product ID:** `prod-halden-trail-909d82ec`  
+**Version:** `v1`  
+**Client:** Halden Trail
+
+## Summary
+Automates daily equipment loan overdue checks and enforces hardware request approvals over $300 in `#it-ops`.
 
 ## Repository Layout
 ```
@@ -15,8 +20,8 @@ Automates daily equipment loan overdue checks and enforces hardware request appr
 ├── pyproject.toml
 └── src/
     ├── __init__.py
-    ├── app.py          # Main entrypoint (stdio_jsonrpc_v1)
-    └── mold.json       # Written by harness at build time
+    ├── app.py          # main entrypoint (stdlib only)
+    └── mold.json       # written by harness at build time
 ```
 
 ## Build & Run
@@ -34,37 +39,43 @@ make run     # python3 src/app.py
 - **stderr**: debug logs only.
 
 ### `health`
-Request: `{"id":"h1","method":"health","params":{}}`
+```json
+{"id":"h1","method":"health","params":{}}
+```
 Response: `{"id":"h1","result":{"ok":true,"version":"v1"}}`
 
 ### `deliver`
-Request: `{"id":"d1","method":"deliver","params":{"kind":"schedule.overdue_check","virtual_now":"2026-12-18T09:00:00Z","payload":{}}}`
+```json
+{"id":"d1","method":"deliver","params":{"kind":"schedule.overdue_check","virtual_now":"2026-12-18T09:00:00Z","payload":{}}}
+```
 Response: `{"id":"d1","result":{"status":"handled","summary":"Overdue check completed: 2 overdue loans posted to #it-ops (RULE-001) under v1"}}`
 
 ## Supported `event_kinds`
 - `schedule.overdue_check` — daily overdue loan detection (RULE-001)
-- `hardware.requested` / `hardware.request.created` / `ticket.created` / `request.created` — hardware request intake (RULE-002)
-- `approval.decided` / `approval.decision` / `approval.response` — approval callbacks (RULE-002)
+- `ticket.created`, `request.created`, `hardware.requested` — hardware request intake (RULE-002)
+- `approval.decision`, `approval.decided` — async approval callbacks (RULE-002)
 
 ## Services (World Tools)
-| Tool | Mutating | Schema |
-|------|----------|--------|
-| `helpdesk_reply` | yes | `{ticket_id: string, message: string}` |
-| `helpdesk_note` | yes | `{ticket_id: string, note: string}` |
-| `helpdesk_set_status` | yes | `{ticket_id: string, status: string}` |
-| `assets_assign_loan` | yes | `{asset_id: string, user_id: string}` |
-| `loans_list_active` | no | `{}` → `{loans: [{loan_id, start_date, ...}]}` |
-| `teamchat_request_approval` | yes | `{channel: string, message: string, amount_usd: number}` → `{approval_id: string}` |
-| `teamchat_post` | yes | `{channel: string, message: string}` |
+| Tool | Mutating | Purpose |
+|------|----------|---------|
+| `helpdesk_reply` | yes | Reply to a ticket |
+| `helpdesk_note` | yes | Add internal note |
+| `helpdesk_set_status` | yes | Change ticket status |
+| `assets_assign_loan` | yes | Provision hardware loan |
+| `loans_list_active` | no | List active loans |
+| `teamchat_request_approval` | yes | Request approval in `#it-ops` |
+| `teamchat_post` | yes | Post message to channel |
 
 ## Rules
-| Rule ID | Title | Description |
-|---------|-------|-------------|
-| RULE-001 | Daily equipment loan overdue detection | On `schedule.overdue_check`, list active loans, compute overdue where loan age > 14 days (from `virtual_now`), post each to `#it-ops` via `teamchat_post`. |
-| RULE-002 | Hardware request approval gating | Before `assets_assign_loan`, if amount > $300, require `teamchat_request_approval` in `#it-ops` with idempotency key; execute assignment only after approval. |
+| Rule ID | Title | Trigger | Action |
+|---------|-------|---------|--------|
+| RULE-001 | Daily equipment loan overdue detection | `schedule.overdue_check` | Call `loans_list_active`, compute overdue where loan age > 14 days, post each to `#it-ops` via `teamchat_post` |
+| RULE-002 | Hardware request approval gating | `ticket.created` / `request.created` / `hardware.requested` | If amount > $300, request approval via `teamchat_request_approval` in `#it-ops`; on approval, call `assets_assign_loan` |
 
 ## Policy Parameters
-- `loan_duration_days`: 14
-- `hardware_approval_threshold_usd`: 300
-- `approval_channel`: `#it-ops`
-- `idempotency_key_required`: true
+| Param | Value | Source |
+|-------|-------|--------|
+| `loan_duration_days` | 14 | `policy_params` |
+| `hardware_approval_threshold_usd` | 300 | `policy_params` |
+| `approval_channel` | `#it-ops` | `policy_params` |
+| `idempotency_key_required` | true | `policy_params` |
