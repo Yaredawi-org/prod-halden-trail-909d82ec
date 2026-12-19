@@ -15,8 +15,8 @@ Automates equipment loan processing with policy-based auto-approval for standard
 ├── pyproject.toml
 └── src/
     ├── __init__.py
-    ├── app.py          # Main entrypoint (policy engine + stdio JSON-RPC server)
-    └── mold.json       # Injected by harness (version, services, rules, policy_params, event_kinds)
+    ├── app.py          # main entrypoint (stdio JSON-RPC)
+    └── mold.json       # written by harness at build time
 ```
 
 ## Build & Run
@@ -26,47 +26,43 @@ make run     # python3 src/app.py
 ```
 
 ## Environment
-- `RUNTIME_STATE_PATH` (optional): Path to JSON file for persisting `processed_events`, `pending_approvals`, `completed_actions` across restarts and blue-green swaps. If unset, state is kept in-memory for the process lifetime.
+- `RUNTIME_STATE_PATH` (optional): Path to JSON state file for persistence across restarts and blue-green swaps. If unset, state is kept in-memory only.
 
 ## Wire Protocol: `stdio_jsonrpc_v1`
-- **stdin**: newline-delimited JSON-RPC requests (`{"id":..., "method":..., "params":...}`)
-- **stdout**: single-line JSON-RPC responses only (flush after each write)
-- **stderr**: debug logs
+- Read newline-delimited JSON requests from `stdin`.
+- Write single-line JSON responses to `stdout` (flushed).
+- Debug logs go to `stderr`.
 
 ### Methods
 - `health` → `{"ok": true, "version": "v1"}`
-- `deliver` with `params: { "kind": string, "virtual_now": "YYYY-MM-DD"|"YYYY-MM-DDTHH:MM:SSZ", "payload": object }`
+- `deliver` with params `{kind, virtual_now, payload}` → `{"status": "handled"|"deferred"|"rejected", "summary": "... (rule_id) under v1"}`
 
-### Supported `event_kinds`
-| Kind | Description |
-|------|-------------|
-| `ticket.created` | New equipment/hardware loan request |
-| `approval.decided` | Approval decision for high-value hardware |
-| `schedule.overdue_check` | Daily scheduled overdue scan |
+## Supported `event_kinds`
+- `ticket.created` — equipment loan or hardware request
+- `approval.decided` — approval response for high-value hardware
+- `schedule.overdue_check` — daily overdue loan flagging
 
-### Services (World Tools)
-| Tool | Mutating | Schema |
-|------|----------|--------|
-| `helpdesk_reply` | yes | `{ticket_id, message}` |
-| `helpdesk_note` | yes | `{ticket_id, note}` |
-| `helpdesk_set_status` | yes | `{ticket_id, status}` |
-| `assets_assign_loan` | yes | `{asset_id, user_id, loan_days, amount_usd}` |
-| `loans_list_active` | no | `{}` → `{records|items|loans|data: [...]}` |
-| `teamchat_request_approval` | yes | `{channel, message, requester, amount_usd}` → `{approval_id}` |
-| `teamchat_post` | yes | `{channel, message}` |
+## Services (World Tools)
+| Tool | Mutating | Purpose |
+|------|----------|---------|
+| `helpdesk_reply` | yes | Reply to requester |
+| `helpdesk_note` | yes | Internal note |
+| `helpdesk_set_status` | yes | Set ticket status |
+| `assets_assign_loan` | yes | Record loan assignment |
+| `loans_list_active` | no | List active loans |
+| `teamchat_request_approval` | yes | Request approval in channel |
+| `teamchat_post` | yes | Post to channel |
 
-### Rules
+## Rules
 | Rule ID | Trigger | Condition | Action |
 |---------|---------|-----------|--------|
-| `auto_approve_standard_loan` | `ticket.created` | loan_type in {standard,equipment} ∧ duration ≤ 14 ∧ amount ≤ $300 | `assets_assign_loan` + `helpdesk_set_status(resolved)` + `helpdesk_reply` |
-| `request_approval_high_value_hardware` | `ticket.created` | loan_type=hardware ∧ amount > $300 | `teamchat_request_approval` in `#it-ops`; on approval → `assets_assign_loan` + `helpdesk_set_status(approved)` |
-| `daily_overdue_loan_flagging` | `schedule.overdue_check` | loan_start_date + 14 < virtual_now | `teamchat_post` to `#it-ops` with overdue list |
+| `auto_approve_standard_loan` | `ticket.created` | equipment loan, duration ≤ 14 days, amount ≤ $300 | `assets_assign_loan`, `helpdesk_set_status` resolved, `helpdesk_reply` |
+| `request_approval_high_value_hardware` | `ticket.created` | hardware request, amount > $300 | `teamchat_request_approval` in #it-ops; on approval → `assets_assign_loan`, `helpdesk_set_status` approved |
+| `daily_overdue_loan_flagging` | `schedule.overdue_check` | loan_start_date + 14 days < virtual_now | `teamchat_post` overdue list to #it-ops |
 
-### Policy Parameters
-| Param | Value |
-|-------|-------|
-| `standard_loan_max_days` | 14 |
-| `hardware_approval_threshold_usd` | 300 |
-| `approval_channel` | `#it-ops` |
-| `overdue_check_frequency` | `daily` |
-| `idempotency_key_required` | `true` |
+## Policy Parameters
+- `standard_loan_max_days`: 14
+- `hardware_approval_threshold_usd`: 300
+- `approval_channel`: "#it-ops"
+- `overdue_check_frequency`: "daily"
+- `idempotency_key_required`: true
