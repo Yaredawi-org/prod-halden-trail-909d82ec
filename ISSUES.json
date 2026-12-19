@@ -17,6 +17,18 @@
       "github_issue_number": 24,
       "title": "[v1] Repair new_product: We have tried two refund bots. Both were fast, and both",
       "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: TC-001: status=handled (exp handled), summary='No overdue loans found under v1', inv_ok=False (posts length 0 != expected 1); TC-003: status=handled (exp handled), summary='Duplicate event evt-004 ignored', inv_ok=False (approvals length 0 != expected 1); TC-004: status=handled (exp handled), summary='No overdue loans found under v1', inv_ok=False (approvals length 0 != expected 1)\nImportant: speak strict stdio_jsonrpc_v1 (return dict result with 'status' in handled|deferred|rejected and 'summary' including version 'v1'), and call ONLY these World tools: ['helpdesk_reply', 'helpdesk_note', 'helpdesk_set_status', 'assets_assign_loan', 'loans_list_active', 'teamchat_request_approval', 'teamchat_post']",
+      "status": "closed",
+      "labels": [
+        "new_product",
+        "v1"
+      ],
+      "closed_by_commit": "ef0686533e2874236b04cc4fdac9457d3809d4d8"
+    },
+    {
+      "id": 25,
+      "github_issue_number": 25,
+      "title": "[v1] Repair new_product: We have tried two refund bots. Both were fast, and both",
+      "body": "Order `ord-new-3003` (Run `run-local-001`):\n\nWe have tried two refund bots. Both were fast, and both refunded things our policy says not to, so my team now checks every one by hand. I dont care who or what writes the code. I care that every refund follows the policy, that my team stops spending its day on the routine ones, and that when the policy changes, which it does every season, the software changes the same week without a project. If this works, we have three more desks like it.\n\nFeedback: TC-001: status=handled (exp handled), summary='No overdue loans found under v1', inv_ok=False (posts length 0 != expected 1); TC-003: status=handled (exp handled), summary='No overdue loans found under v1', inv_ok=False (approvals length 0 != expected 1); TC-004: status=handled (exp handled), summary='No overdue loans found under v1', inv_ok=False (approvals length 0 != expected 1)\nImportant: speak strict stdio_jsonrpc_v1 (return dict result with 'status' in handled|deferred|rejected and 'summary' including version 'v1'), and call ONLY these World tools: ['helpdesk_reply', 'helpdesk_note', 'helpdesk_set_status', 'assets_assign_loan', 'loans_list_active', 'teamchat_request_approval', 'teamchat_post']",
       "status": "open",
       "labels": [
         "new_product",
