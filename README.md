@@ -5,23 +5,24 @@
 **Client:** Halden Trail
 
 ## Summary
-Automates two workflows using helpdesk and teamchat services:
-1. **Daily overdue equipment loan check** — scans active loans, flags those older than 14 days, posts to `#it-ops`.
-2. **Hardware request approval** — tickets requesting hardware over $300 require approval in `#it-ops` before loan assignment.
+Automates equipment loan overdue detection and hardware request approval workflows using helpdesk and teamchat services. Implements two core rules:
+- **RULE_OVERDUE_CHECK_DAILY**: Daily scheduled check of active loans; posts overdue alerts to `#it-ops`.
+- **RULE_HARDWARE_REQUEST_APPROVAL**: Hardware requests above $300 require approval via teamchat before loan assignment.
 
 ## Repository Layout
 ```
 .
 ├── src/
-│   ├── app.py          # single entrypoint (stdlib only)
-│   ├── __init__.py
-│   └── mold.json       # written by harness at build time
-├── pyproject.toml      # PEP 621 metadata, zero deps
+│   ├── app.py          # Main entrypoint (stdio JSON-RPC server)
+│   ├── __init__.py     # Empty package marker
+│   └── mold.json       # Injected by harness (policy, services, rules)
+├── pyproject.toml      # PEP 621 metadata (no dependencies)
 ├── Makefile            # check / run targets
-├── .env.example        # optional RUNTIME_STATE_PATH
+├── README.md           # This file
 ├── .gitignore
 ├── .gitattributes
 ├── .editorconfig
+├── .env.example
 └── CHANGELOG.md
 ```
 
@@ -32,12 +33,12 @@ make run     # python3 src/app.py
 ```
 
 ## Environment
-- `RUNTIME_STATE_PATH` (optional) — path to JSON file persisting `processed_events`, `pending_approvals`, `completed_actions` across restarts and blue-green swaps. If unset, state stays in memory for the process lifetime.
+- `RUNTIME_STATE_PATH` (optional): Path to JSON state file for persistence across restarts and blue-green swaps. If unset, state is kept in memory only.
 
 ## Wire Protocol: `stdio_jsonrpc_v1`
-- **stdin**: newline-delimited JSON-RPC requests (`health`, `deliver`).
-- **stdout**: single-line JSON-RPC responses only (flushed each write).
-- **stderr**: debug logs.
+- **stdin**: Newline-delimited JSON-RPC requests (`health`, `deliver`).
+- **stdout**: Single-line JSON-RPC responses/results (flushed after each write).
+- **stderr**: Debug logs only.
 
 ### `health`
 ```json
@@ -47,40 +48,41 @@ Response: `{"id":"h1","result":{"ok":true,"version":"v1"}}`
 
 ### `deliver`
 ```json
-{"id":"d1","method":"deliver","params":{"kind":"ticket.created","virtual_now":"2026-12-18T09:00:00Z","payload":{"ticket_id":"T1","subject":"Hardware request","message":"Need a new laptop $1200"}}}
+{"id":"d1","method":"deliver","params":{"kind":"schedule.overdue_check","virtual_now":"2026-12-18T09:00:00Z","payload":{}}}
 ```
-Response: `{"id":"d1","result":{"status":"deferred","summary":"Approval requested for $1200.00 (approval_id=...) (RULE_HARDWARE_REQUEST_APPROVAL) under v1"}}`
+Response: `{"id":"d1","result":{"status":"handled","summary":"Posted overdue alert for 3 loans to #it-ops (RULE_OVERDUE_CHECK_DAILY) under v1"}}`
 
 ## Supported `event_kinds`
-- `schedule.overdue_check`
-- `ticket.created`
-- `approval.granted` / `approval.denied` / `approval.decided`
+- `schedule.overdue_check` — Daily overdue loan scan
+- `ticket.created`, `ticket.updated` — Helpdesk ticket events (hardware requests)
+- `request.created`, `request.submitted` — Generic request events
+- `approval.granted`, `approval.denied`, `approval.decided` — Approval decisions
 
-## Services (World tools)
+## Services (World Tools)
 | Tool | Mutating | Purpose |
 |------|----------|---------|
-| `helpdesk_reply` | yes | Reply to a ticket |
-| `helpdesk_note` | yes | Add internal note |
-| `helpdesk_set_status` | yes | Change ticket status |
-| `assets_assign_loan` | yes | Assign equipment loan |
-| `loans_list_active` | no | List active loans |
-| `teamchat_request_approval` | yes | Request approval in channel |
-| `teamchat_post` | yes | Post message to channel |
+| `helpdesk_reply` | Yes | Reply to a ticket |
+| `helpdesk_note` | Yes | Add internal note to ticket |
+| `helpdesk_set_status` | Yes | Change ticket status |
+| `assets_assign_loan` | Yes | Assign equipment loan to user |
+| `loans_list_active` | No | List all active loans |
+| `teamchat_request_approval` | Yes | Request approval in channel |
+| `teamchat_post` | Yes | Post message to channel |
 
 ## Rules
-| Rule ID | Title | Trigger |
-|---------|-------|---------|
-| `RULE_OVERDUE_CHECK_DAILY` | Daily overdue equipment loan check | `schedule.overdue_check` |
-| `RULE_HARDWARE_REQUEST_APPROVAL` | Hardware request approval required for amounts above threshold | `ticket.created` with hardware request + amount > $300 |
-| `RULE_IDEMPOTENCY_KEY_REQUIRED` | Idempotency key required for all mutating operations | (policy, enforced on every mutating call) |
+| Rule ID | Title | Trigger | Action |
+|---------|-------|---------|--------|
+| `RULE_OVERDUE_CHECK_DAILY` | Daily overdue equipment loan check | `schedule.overdue_check` | List active loans, flag overdue (>14 days), post to `#it-ops` |
+| `RULE_HARDWARE_REQUEST_APPROVAL` | Hardware request approval required for amounts above threshold | Hardware ticket with amount > $300 | Request approval in `#it-ops`, assign loan after approval |
+| `RULE_IDEMPOTENCY_KEY_REQUIRED` | Idempotency key required for all mutating operations | All mutating calls | Include deterministic `idempotency_key` |
 
 ## Policy Parameters
-| Key | Value |
-|-----|-------|
-| `equipment_loan_period_days` | 14 |
-| `overdue_check_schedule` | daily |
-| `overdue_check_channel` | `#it-ops` |
-| `hardware_request_approval_threshold_usd` | 300 |
-| `hardware_request_approval_channel` | `#it-ops` |
-| `idempotency_key_required` | true |
-| `virtual_now` | `2026-12-15T11:00:00Z` (default for tests) |
+| Parameter | Value | Description |
+|-----------|-------|-------------|
+| `equipment_loan_period_days` | 14 | Loan period before overdue |
+| `overdue_check_schedule` | daily | Schedule for overdue check |
+| `overdue_check_channel` | `#it-ops` | Channel for overdue alerts |
+| `hardware_request_approval_threshold_usd` | 300 | Approval threshold in USD |
+| `hardware_request_approval_channel` | `#it-ops` | Channel for approval requests |
+| `idempotency_key_required` | true | Enforce idempotency keys |
+| `virtual_now` | `2026-12-15T11:00:00Z` | Reference timestamp for testing |
