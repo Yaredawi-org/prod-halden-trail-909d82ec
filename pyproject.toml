@@ -1,19 +1,11 @@
 [project]
-name = "halden-trail"
+name = "halden-trail-overdue-check"
 version = "1.0.0"
-description = "Equipment loan overdue detection and hardware request approval automation for Halden Trail."
+description = "Daily overdue equipment loan check for Halden Trail"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
-license = {text = "MIT"}
-authors = [
-    {name = "Halden Trail", email = "engineering@halden-trail.example"}
-]
-classifiers = [
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
