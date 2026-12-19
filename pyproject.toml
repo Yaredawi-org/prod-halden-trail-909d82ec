@@ -1,7 +1,7 @@
 [project]
 name = "halden-trail-policy-engine"
 version = "1.0.0"
-description = "Halden Trail policy engine: overdue loan detection and hardware request approval gating.
+description = "Halden Trail policy engine: overdue loan checks and hardware approval gating"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -9,4 +9,5 @@ license = {text = "MIT"}
 classifiers = [
     "Programming Language :: Python :: 3.10",
     "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
 ]
