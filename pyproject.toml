@@ -1,7 +1,11 @@
 [project]
-name = "prod-halden-trail-909d82ec"
+name = "halden-trail-loan-automation"
 version = "1.0.0"
-description = "Automates daily equipment loan overdue checks and enforces hardware request approvals over $300 in #it-ops."
+description = "Equipment loan automation for Halden Trail (prod-halden-trail-909d82ec v1)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
