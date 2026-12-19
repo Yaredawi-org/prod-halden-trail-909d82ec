@@ -1,16 +1,12 @@
 [project]
 name = "halden-trail-policy-engine"
 version = "1.0.0"
-description = "Halden Trail policy engine for hardware request approval routing, loan provisioning, daily overdue flagging, and refund ticket auto-resolution.
+description = "Halden Trail policy engine for hardware request approval routing, loan provisioning, daily overdue flagging, and routine refund ticket resolution.
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 license = {text = "MIT"}
-authors = [
-    {name = "Halden Trail", email = "engineering@halden-trail.example"}
-]
 classifiers = [
     "Programming Language :: Python :: 3.10",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
