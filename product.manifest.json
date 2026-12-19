@@ -2,7 +2,7 @@
   "product_id": "prod-halden-trail-909d82ec",
   "version": "v1",
   "language": "python",
-  "rationale": "Single-file stdlib-only Python service implementing daily overdue loan checks with virtual time, idempotent teamchat notifications, and persisted state across restarts and version swaps.",
+  "rationale": "Single-file stdlib-only Python 3.10 implementation of the Halden Trail policy engine. Implements daily overdue loan detection (RULE-001) and hardware request approval gating over $300 (RULE-002) using the stdio_jsonrpc_v1 protocol. State persisted via optional RUNTIME_STATE_PATH env var for continuity across restarts and blue-green swaps.",
   "build_command": [
     "/usr/bin/python3",
     "-m",
