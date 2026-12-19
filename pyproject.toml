@@ -1,7 +1,12 @@
 [project]
-name = "prod-halden-trail-909d82ec"
+name = "halden-trail-policy-engine"
 version = "1.0.0"
-description = "Automates daily equipment loan overdue checks and enforces hardware request approvals over $300 in #it-ops."
+description = "Halden Trail policy engine: overdue loan detection and hardware request approval gating.
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+license = {text = "MIT"}
+classifiers = [
+    "Programming Language :: Python :: 3.10",
+    "License :: OSI Approved :: MIT License",
+]
